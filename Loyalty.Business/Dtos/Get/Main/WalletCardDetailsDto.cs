@@ -98,6 +98,14 @@ namespace Loyalty.Business.Dtos.Get.Main
         // ProgressBased card fields
         public string? progressText { get; set; }  // e.g., "5/10" (null for non-ProgressBased)
         public string? freeRewardText { get; set; }  // e.g., "1 Pulsuz içki" (null for non-ProgressBased)
+
+        // "Cashback + Möhür" kartı: balansla YANAŞI möhür (progressText/freeRewardText boş qalır — köhnə app uyğunluğu)
+        public string? stampProgressText { get; set; }    // "5/10"
+        public string? stampFreeRewardText { get; set; }  // "1 Pulsuz içki"
+        /// <summary>Balans göstəriş əmsalı (1000 → 0.15 ₼ = 150 xal). 1 = əmsalsız.</summary>
+        public decimal balanceMultiplier { get; set; } = 1m;
+        /// <summary>Balans vahidi (dizayner override → şablon valyutası).</summary>
+        public string? balanceUnit { get; set; }
     }
 
     /// <summary>

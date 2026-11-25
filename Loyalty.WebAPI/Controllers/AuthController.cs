@@ -51,7 +51,17 @@ namespace Loyalty.WebAPI.Controllers
                 return BadRequest(ModelState);
             }
 
-            var result = await _guestAuthService.RefreshTokenAsync(dto);
+            ServiceResult result;
+            try
+            {
+                result = await _guestAuthService.RefreshTokenAsync(dto);
+            }
+            catch (Exception)
+            {
+                // Server terefde kecici xeta (servis loglayib). 400 YOX: app 400/401/403-u "token redd
+                // edildi" sayib logout edir; 5xx-de ise sessiyani saxlayir ve sonra tekrar cehd edir.
+                return StatusCode((int)HttpStatusCode.ServiceUnavailable);
+            }
             
             if (result.Success)
             {

@@ -18,6 +18,7 @@ namespace Loyalty.Business.Dtos.Get.Main
         public bool OneRedeem { get; set; } = false;
         public List<IconDto> Icons { get; set; } = new();
         public int TotalSteps { get; set; }
+        public bool StampsWithCashback { get; set; }          // "Cashback + Möhür" (yalnız PointsBased / TierBased)
         public bool RewardAsPoints { get; set; }              // Hədiyyə yerinə xal rejimi (yalnız ProgressBased)
         public string StepLabel { get; set; } = "";
         public string RewardDescription { get; set; } = "";

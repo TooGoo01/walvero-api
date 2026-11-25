@@ -16,7 +16,12 @@ namespace Loyalty.DataAccess.Entities.Main
         public TransactionType Type { get; set; }
         public RedeemStatus Status { get; set; } = RedeemStatus.Applied;
         public decimal Points { get; set; }
-        public decimal? Amount { get; set; } 
+        /// <summary>
+        /// <see cref="Points"/> və <see cref="BalanceAfter"/> hansı vahiddədir. Default = kartın növünə görə (köhnə sətirlər).
+        /// Stamps = "Cashback + Möhür" kartında möhür sətri (Points = möhür sayı, BalanceAfter = möhür cəmi).
+        /// </summary>
+        public TransactionUnit Unit { get; set; } = TransactionUnit.Default;
+        public decimal? Amount { get; set; }
 
         public string? Description { get; set; }
         public string? ReverseReason { get; set; }

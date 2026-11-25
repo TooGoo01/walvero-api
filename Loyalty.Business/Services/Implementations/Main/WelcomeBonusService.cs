@@ -32,10 +32,13 @@ namespace Loyalty.Business.Services.Implementations.Main
             if (!program.FirstPurchaseBonusEnabled || card.FirstPurchaseBonusGrantedAt != null)
                 return 0m;
 
+            // Bonus tətbiq olunmayan filial (məs. Airport): verilmir və bayraq qoyulmur — hüquq başqa filiala qalır.
+            var excludedBranches = await WelcomeDisabledBranchIdsAsync(program.TenantId, ct);
+            if (branchId is int here && excludedBranches.Contains(here))
+                return 0m;
+
             // Cari earn tx hələ save olunmayıb → DB sorğusu yalnız əvvəlki qazancları görür.
-            var hasPriorEarn = await _db.Set<Transaction>().AnyAsync(
-                t => t.LoyaltyCardId == card.Id && t.IsActive && t.Status == RedeemStatus.Applied
-                     && (t.Type == TransactionType.Earned || t.Type == TransactionType.Bonus), ct);
+            var hasPriorEarn = await HasPriorEarnAsync(card.Id, excludedBranches, ct);
             if (hasPriorEarn)
             {
                 card.FirstPurchaseBonusGrantedAt = DateTime.UtcNow;
@@ -68,6 +71,33 @@ namespace Loyalty.Business.Services.Implementations.Main
             _logger.LogInformation("Welcome bonus granted. CardId={CardId}, Bonus={Bonus}, Regular={Regular}, Amount={Amount}",
                 card.Id, bonus, regularEarnPoints, orderAmount);
             return bonus;
+        }
+
+        public async Task<bool> IsFirstPurchasePendingAsync(LoyaltyCard card, LoyaltyProgram program, int? branchId, CancellationToken ct = default)
+        {
+            if (!program.FirstPurchaseBonusEnabled || card.FirstPurchaseBonusGrantedAt != null)
+                return false;
+            var excludedBranches = await WelcomeDisabledBranchIdsAsync(program.TenantId, ct);
+            if (branchId is int here && excludedBranches.Contains(here))
+                return false;
+            return !await HasPriorEarnAsync(card.Id, excludedBranches, ct);
+        }
+
+        private async Task<List<int>> WelcomeDisabledBranchIdsAsync(int tenantId, CancellationToken ct)
+            => await _db.Set<Branch>().IgnoreQueryFilters().AsNoTracking()
+                .Where(b => b.TenantId == tenantId && b.DisableWelcomeBonus)
+                .Select(b => b.Id)
+                .ToListAsync(ct);
+
+        /// <summary>Əvvəlki qazanc var? Bonus tətbiq olunmayan filiallardakı alışlar "ilk alış" sayılmır.</summary>
+        private async Task<bool> HasPriorEarnAsync(int cardId, List<int> excludedBranches, CancellationToken ct)
+        {
+            var q = _db.Set<Transaction>().Where(
+                t => t.LoyaltyCardId == cardId && t.IsActive && t.Status == RedeemStatus.Applied
+                     && (t.Type == TransactionType.Earned || t.Type == TransactionType.Bonus));
+            if (excludedBranches.Count > 0)
+                q = q.Where(t => t.BranchId == null || !excludedBranches.Contains(t.BranchId.Value));
+            return await q.AnyAsync(ct);
         }
 
         /// <summary>

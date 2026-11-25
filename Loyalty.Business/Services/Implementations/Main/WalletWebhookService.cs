@@ -88,6 +88,24 @@ namespace Loyalty.Business.Services.Implementations.Main
         }
 
         /// <summary>
+        /// Bonussuz sifariş qaydaları (ödəniş / endirim növü). Xəta olsa sifariş qaydasız emal olunur.
+        /// </summary>
+        private async Task<List<PosEarnBlockRule>> LoadEarnBlockRulesAsync(int tenantIntegrationId, CancellationToken ct)
+        {
+            try
+            {
+                return (await _uow.Repository<PosEarnBlockRule>().GetAllAsync(
+                    r => r.TenantIntegrationId == tenantIntegrationId && r.IsActive)).ToList();
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogError(ex, "Earn block rules unavailable, order processed without them. TenantIntegrationId={Id}",
+                    tenantIntegrationId);
+                return new List<PosEarnBlockRule>();
+            }
+        }
+
+        /// <summary>
         /// Kartın proqramı üçün məhsul/qrup/kateqoriya qazanc qaydaları. Resolver xəta versə nomenklaturasız qurulur
         /// (məhsul + plugin CategoryId uyğunlaşması qalır, yalnız qrup qaydaları itir) — sifariş dayanmır.
         /// </summary>
@@ -1035,16 +1053,25 @@ namespace Loyalty.Business.Services.Implementations.Main
                 return IikoFail(IikoFailureKind.Transient, "Loyalty card vanished mid-flight");
 
             decimal totalReverseDelta = 0m;
+            int totalReverseSteps = 0;
 
             foreach (var tx in prior)
             {
                 // Original earn delta = tx.Points (what was actually awarded).
                 // BalanceAfter delta approach fragile if intermediate tx-lər (marker, başqa earn) varsa.
                 decimal originalDelta = tx.Points;
+                // "Cashback + Möhür" kartının möhür sətri: yalnız möhür sayğacı geri alınır, pul balansı dəyişmir.
+                bool stampRow = tx.Unit == TransactionUnit.Stamps;
 
-                totalReverseDelta += originalDelta;
+                if (!stampRow)
+                    totalReverseDelta += originalDelta;
 
-                if (templateType == CardTemplateType.ProgressBased)
+                if (stampRow)
+                {
+                    StampMath.Add(c, totalStepsPerCycle, -(int)originalDelta);
+                    totalReverseSteps += (int)originalDelta;
+                }
+                else if (templateType == CardTemplateType.ProgressBased)
                 {
                     int deltaInt = (int)originalDelta;
                     int newAbs = Math.Max(0, (int)c.CurrentPoints - deltaInt);
@@ -1069,14 +1096,15 @@ namespace Loyalty.Business.Services.Implementations.Main
                     Type = TransactionType.Adjusted,
                     Status = RedeemStatus.Applied,
                     Points = -originalDelta,
-                    Amount = Math.Abs(originalDelta),
+                    Unit = tx.Unit,
+                    Amount = stampRow ? null : Math.Abs(originalDelta),
                     OrderId = idempotencyKey,
                     Description = $"{src} OrderReturned reverse {tx.Type} ({originalDelta:+#;-#;0})",
                     BranchId = tx.BranchId,
                     RegUserId = 1,
                     RegDate = DateTime.UtcNow,
                     IsActive = true,
-                    BalanceAfter = c.CurrentPoints,
+                    BalanceAfter = stampRow ? StampMath.Total(c, totalStepsPerCycle) : c.CurrentPoints,
                     LocalOccurredAt = DateTimeOffset.UtcNow,
                     TimeZoneIdUsed = "UTC"
                 };
@@ -1093,6 +1121,7 @@ namespace Loyalty.Business.Services.Implementations.Main
                 OrderNumber = request.OrderNumber?.ToString(),
                 TotalSum = request.TotalSum,
                 EarnedValue = -totalReverseDelta,
+                EarnedSteps = -totalReverseSteps,
                 BalanceAfter = c.CurrentPoints,
                 BranchId = prior[0].BranchId,
                 Note = $"reversed {prior.Count} tx",
@@ -1131,6 +1160,21 @@ namespace Loyalty.Business.Services.Implementations.Main
             decimal earnBase = templateType == CardTemplateType.ProgressBased
                 ? (fullyComplimentary ? 0m : request.TotalSum)
                 : Math.Max(0m, request.TotalSum - nonEarnPaid);
+
+            // "Cashback + Möhür": kartda pul (CurrentPoints) və möhür (CurrentSteps / CompletedCycles) ayrıdır.
+            bool hybrid = template?.HasSeparateStamps == true;
+
+            // Bonussuz sifariş (faktura, imzalı qəbz, əməkdaş kartı endirimi): bütün sifariş üzrə qazanc yoxdur.
+            // Cüzdan ödənişi və hədiyyə silinməsi aşağıda əvvəlki kimi işlənir.
+            var orderBlock = PosPaymentRules.BlockedByRules(request.Payments, request.Discounts,
+                await LoadEarnBlockRulesAsync(context.TenantIntegrationId, ct));
+            if (orderBlock != null)
+            {
+                _logger.LogInformation(
+                    "iiko OrderClosed: order excluded from earn by block rule ({Rule}). OrderId={OrderId} TotalSum={TotalSum}",
+                    orderBlock, request.OrderId, request.TotalSum);
+                earnBase = 0m;
+            }
 
             if (complimentSum > 0m)
                 _logger.LogInformation(
@@ -1190,6 +1234,14 @@ namespace Loyalty.Business.Services.Implementations.Main
             bool anyEarnRuleMatched = false;
             var earnSource = program?.PosEarnSource ?? PosEarnSource.Legacy;
 
+            // "Cashback + Möhür": ilk sifariş faiz bonusu gözləyirsə bu sifarişdə möhür yazılmır —
+            // bonus bütün uyğun məhsullara (möhür məhsulları daxil) hesablanır, möhürlər növbəti alışdan başlayır.
+            bool welcomeReplacesStamps = hybrid && program != null && earnBase > 0
+                && program.FirstPurchaseBonusType == WelcomeBonusType.Percent
+                && await _welcomeBonus.IsFirstPurchasePendingAsync(card, program, context.BranchId, ct);
+            // Məhsul qaydasının sabit xalı (PointsPerUnit) — hibriddə faizin üstünə gəlir
+            decimal hybridRulePoints = 0m;
+
             // PosMirror: qazancı iiko hesablayır, balans iiko cüzdan güzgüsü ilə gəlir — burada earn yoxdur
             if (earnBase > 0 && PosEarnRouting.ComputeOrderEarn(earnSource))
             {
@@ -1221,6 +1273,20 @@ namespace Loyalty.Business.Services.Implementations.Main
                 {
                     totalEarnPoints = totalEarnSteps;
                     totalEarnSteps = 0;
+                }
+
+                if (hybrid)
+                {
+                    // Qaydası olan (möhür) sətirlər faiz bazasından çıxır: bir məhsula həm möhür, həm cashback yoxdur
+                    var split = HybridEarn.Split(earnLines, itemDiscounts, request.TotalSum, nonEarnPaid,
+                        exclusionMap, stampEarn, exclusion, welcomeReplacesStamps);
+                    totalEarnSteps = split.Steps;
+                    hybridRulePoints = split.RulePoints;
+                    exclusion = split.Base;
+                    cashbackBase = exclusion.CashbackBase;
+                    // Qalan məhsullara faiz həmişə hesablanır (qayda uyğunluğu faizi söndürmür)
+                    totalEarnPoints = 0m;
+                    anyEarnRuleMatched = false;
                 }
 
                 // Möhür proqramı: qayda uyğun gəlməyibsə sifariş başına möhür (StepsPerOrder)
@@ -1263,6 +1329,8 @@ namespace Loyalty.Business.Services.Implementations.Main
                     else if (program.PointsPerCurrency > 0)
                         totalEarnPoints = cashbackBase * program.PointsPerCurrency;
                 }
+
+                totalEarnPoints += hybridRulePoints;
             }
 
             if (exclusion.AnyBlocked || stampSkippedUnits > 0m)
@@ -1279,6 +1347,7 @@ namespace Loyalty.Business.Services.Implementations.Main
                 return IikoFail(IikoFailureKind.Transient, "Loyalty card vanished mid-flight");
 
             decimal earnedValue = 0m;
+            int earnedSteps = 0;
             decimal welcomeBonus = 0m;
             if (totalEarnPoints > 0 || totalEarnSteps > 0)
             {
@@ -1292,6 +1361,38 @@ namespace Loyalty.Business.Services.Implementations.Main
                     c.CurrentPoints += stepsToAdd;
                     c.LifetimePoints += stepsToAdd;
                     earnedValue = stepsToAdd;
+                }
+                else if (hybrid)
+                {
+                    c.CurrentPoints += totalEarnPoints;
+                    c.LifetimePoints += totalEarnPoints;
+                    earnedValue = totalEarnPoints;
+
+                    if (totalEarnSteps > 0)
+                    {
+                        StampMath.Add(c, totalStepsPerCycle, totalEarnSteps);
+                        earnedSteps = totalEarnSteps;
+                        _uow.Repository<Transaction>().Add(new Transaction
+                        {
+                            LoyaltyCardId = c.Id,
+                            Type = TransactionType.Earned,
+                            Status = RedeemStatus.Applied,
+                            Points = totalEarnSteps,
+                            Unit = TransactionUnit.Stamps,
+                            Amount = null,
+                            OrderId = idempotencyKey + ":earn_stamps",
+                            ReferenceNumber = request.OrderNumber?.ToString(),
+                            Description = $"{src} OrderClosed möhür" + (stampSkippedUnits > 0m
+                                ? EarnExclusionMath.DescribeSuffix(new EarnBaseResult(), stampSkippedUnits) : string.Empty),
+                            BranchId = context.BranchId,
+                            RegUserId = 1,
+                            RegDate = DateTime.UtcNow,
+                            IsActive = true,
+                            BalanceAfter = StampMath.Total(c, totalStepsPerCycle),
+                            LocalOccurredAt = DateTimeOffset.UtcNow,
+                            TimeZoneIdUsed = "UTC"
+                        });
+                    }
                 }
                 else
                 {
@@ -1312,7 +1413,7 @@ namespace Loyalty.Business.Services.Implementations.Main
                     Amount = earnBase,
                     OrderId = idempotencyKey + ":earn",
                     ReferenceNumber = request.OrderNumber?.ToString(),
-                    Description = $"{src} OrderClosed earn" + EarnExclusionMath.DescribeSuffix(exclusion, stampSkippedUnits),
+                    Description = $"{src} OrderClosed earn" + EarnExclusionMath.DescribeSuffix(exclusion, hybrid ? 0m : stampSkippedUnits),
                     BranchId = context.BranchId,
                     RegUserId = 1,
                     RegDate = DateTime.UtcNow,
@@ -1321,7 +1422,9 @@ namespace Loyalty.Business.Services.Implementations.Main
                     LocalOccurredAt = DateTimeOffset.UtcNow,
                     TimeZoneIdUsed = "UTC"
                 };
-                _uow.Repository<Transaction>().Add(earnTx);
+                // Hibriddə pul sətri yalnız pul qazanılıbsa yazılır (yalnız möhürlü sifarişdə möhür sətri yuxarıda yazılıb)
+                if (!hybrid || earnedValue > 0)
+                    _uow.Repository<Transaction>().Add(earnTx);
 
                 if (program != null)
                 {
@@ -1376,23 +1479,33 @@ namespace Loyalty.Business.Services.Implementations.Main
             // Hər hədiyyə ayrıca tranzaksiya (RewardId + ad tarixçədə). Balans yetmirsə mənfiyə düşmür — silinən 0 ola bilər
             // (məs. kassa cüzdanında köhnə yığım var, Walvero kartında hələ yoxdur).
             decimal discountRedeemPoints = 0m;
+            int redeemedSteps = 0;
             if (totalRedeemUnits > 0)
             {
                 foreach (var (reward, count) in gifts.Rewards)
                 {
                     decimal pointsDec;
-                    if (templateType == CardTemplateType.ProgressBased)
+                    if (hybrid)
                     {
-                        int cyclesToConsume = Math.Min(c.CompletedCycles, count);
-                        c.CompletedCycles -= cyclesToConsume;
-                        pointsDec = cyclesToConsume * Math.Max(1, totalStepsPerCycle);
+                        // Hədiyyə möhür dövrü ilə ödənilir; pul balansına toxunulmur
+                        pointsDec = StampMath.ConsumeCycles(c, count) * Math.Max(1, totalStepsPerCycle);
+                        redeemedSteps += (int)pointsDec;
                     }
                     else
                     {
-                        pointsDec = Math.Min(c.CurrentPoints, (decimal)reward.PointsCost * count);
+                        if (templateType == CardTemplateType.ProgressBased)
+                        {
+                            int cyclesToConsume = Math.Min(c.CompletedCycles, count);
+                            c.CompletedCycles -= cyclesToConsume;
+                            pointsDec = cyclesToConsume * Math.Max(1, totalStepsPerCycle);
+                        }
+                        else
+                        {
+                            pointsDec = Math.Min(c.CurrentPoints, (decimal)reward.PointsCost * count);
+                        }
+                        c.CurrentPoints = Math.Max(0m, c.CurrentPoints - pointsDec);
+                        discountRedeemPoints += pointsDec;
                     }
-                    c.CurrentPoints = Math.Max(0m, c.CurrentPoints - pointsDec);
-                    discountRedeemPoints += pointsDec;
 
                     _uow.Repository<Transaction>().Add(new Transaction
                     {
@@ -1400,6 +1513,7 @@ namespace Loyalty.Business.Services.Implementations.Main
                         Type = TransactionType.Redeemed,
                         Status = RedeemStatus.Applied,
                         Points = -pointsDec,
+                        Unit = hybrid ? TransactionUnit.Stamps : TransactionUnit.Default,
                         Amount = 0m,
                         // İlk hədiyyə köhnə açarla — köhnə tarixçə/hesabatlarla uyğun qalsın
                         OrderId = idempotencyKey + ":discount_redeem" + (reward.Id == gifts.Rewards[0].Reward.Id ? "" : ":" + reward.Id),
@@ -1410,7 +1524,7 @@ namespace Loyalty.Business.Services.Implementations.Main
                         RegUserId = 1,
                         RegDate = DateTime.UtcNow,
                         IsActive = true,
-                        BalanceAfter = c.CurrentPoints,
+                        BalanceAfter = hybrid ? StampMath.Total(c, totalStepsPerCycle) : c.CurrentPoints,
                         LocalOccurredAt = DateTimeOffset.UtcNow,
                         TimeZoneIdUsed = "UTC"
                     });
@@ -1423,7 +1537,10 @@ namespace Loyalty.Business.Services.Implementations.Main
                                        && PosEarnRouting.ApplyOrderWalletPayment(earnSource);
             // Idempotency markeri — ayrıca cədvəl (PosOrderMarkers). Əvvəl Transactions-a Adjusted sətir yazılırdı:
             // tarixçədə dublikat "ödəniş" kimi görünür, statistikada sayılırdı. earn/redeem olmasa da (no-op) yazılır.
-            bool noOp = !(earnedValue > 0 || walletRedeemApplied || totalRedeemUnits > 0);
+            bool noOp = !(earnedValue > 0 || earnedSteps > 0 || walletRedeemApplied || totalRedeemUnits > 0);
+            string? markerNote = orderBlock != null
+                ? "blocked: " + (orderBlock.Length > 200 ? orderBlock[..200] : orderBlock)
+                : (noOp ? "no-op" : null);
             _uow.Repository<PosOrderMarker>().Add(new PosOrderMarker
             {
                 LoyaltyCardId = c.Id,
@@ -1434,12 +1551,13 @@ namespace Loyalty.Business.Services.Implementations.Main
                 OrderNumber = request.OrderNumber?.ToString(),
                 TotalSum = request.TotalSum,
                 EarnedValue = earnedValue,
+                EarnedSteps = earnedSteps,
                 WalletRedeem = walletRedeemSum,
                 DiscountRedeemUnits = totalRedeemUnits,
                 WelcomeBonus = welcomeBonus,
                 BalanceAfter = c.CurrentPoints,
                 BranchId = context.BranchId,
-                Note = noOp ? "no-op" : null,
+                Note = markerNote,
                 RegUserId = 1,
                 RegDate = DateTime.UtcNow,
                 IsActive = true
@@ -1457,7 +1575,9 @@ namespace Loyalty.Business.Services.Implementations.Main
             if (welcomeBonus > 0 || pushToPos)
                 await _welcomeBonus.SyncPosBalanceSafeAsync(context.TenantId, c.CustomerId, c.CurrentPoints, ct);
 
-            string msg = templateType switch
+            string msg = hybrid
+                ? $"Earned: {earnedValue}, Steps: +{earnedSteps} -{redeemedSteps} ({c.CurrentSteps}/{totalStepsPerCycle}), FreeRewards: {c.CompletedCycles}, Redeemed: {walletRedeemSum}, Balance: {c.CurrentPoints}"
+                : templateType switch
             {
                 CardTemplateType.ProgressBased => $"Steps: {c.CurrentSteps}, FreeCoffees: {c.CompletedCycles}",
                 CardTemplateType.TierBased => $"Earned: {earnedValue}, Redeemed: {walletRedeemSum}, Balance: {c.CurrentPoints}, Tier: {(template != null ? ResolveTier(c.LifetimePoints, template).tierName : "-")}",

@@ -32,6 +32,7 @@ namespace Loyalty.Business.Dtos.Post.Main.Branch
         public string? WorkingHoursJson { get; set; }
         public bool? IsMainBranch { get; set; }
         public bool? HideInApp { get; set; } // null = dəyişmə
+        public bool? DisableWelcomeBonus { get; set; } // null = dəyişmə; true = bu filialda xoş gəldin bonusu yoxdur
 
         [MaxLength(100)]
         public string? AppDisplayName { get; set; } // null = dəyişmə; boş string = sil (format-a qayıt)

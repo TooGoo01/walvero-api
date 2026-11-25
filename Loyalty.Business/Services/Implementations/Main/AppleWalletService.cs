@@ -104,7 +104,7 @@ public sealed class AppleWalletService : IAppleWalletService
         DateTime? expiresAt = card.ExpiresAt;
         // Kassa endirimi (Customer.PosDiscountPercent) — «Endirim N%» sahəsi; yalnız sahə görünəndə sorğu
         decimal? discountPercent = null;
-        if (CardFieldCatalog.IsVisible(snapshot.Design.EffectiveFields(snapshot.TemplateType), CardFieldCatalog.Discount))
+        if (CardFieldCatalog.IsVisible(snapshot.Design.EffectiveFields(snapshot.TemplateType, snapshot.SeparateStamps), CardFieldCatalog.Discount))
         {
             var cust = await _uow.Repository<Customer>().Query().AsNoTracking()
                 .Where(c => c.Id == card.CustomerId)
@@ -131,7 +131,7 @@ public sealed class AppleWalletService : IAppleWalletService
         }
         // Faza 2: bitmə tarixi yalnız sahə görünəndə hesablanır (əlavə DB sorğusu)
         string? pointsExpiryText = null;
-        if (expiresAt.HasValue && CardFieldCatalog.IsVisible(snapshot.Design.EffectiveFields(snapshot.TemplateType), CardFieldCatalog.PointsExpiry))
+        if (expiresAt.HasValue && CardFieldCatalog.IsVisible(snapshot.Design.EffectiveFields(snapshot.TemplateType, snapshot.SeparateStamps), CardFieldCatalog.PointsExpiry))
             pointsExpiryText = await CardFieldCatalog.FormatExpiryAsync(_timeZoneService, tenantId, expiresAt, ct);
 
         if (!HasValidCreds(creds, out var credsReason))
@@ -303,7 +303,7 @@ public sealed class AppleWalletService : IAppleWalletService
                     displayPoints, displaySteps, displayCycles, lifetimePoints, pointsExpiryText, CardPlatform.Apple, discountPercent);
                 // Balans dəyişəndə iOS kilid ekranında bildiriş (dəyər eyni qalanda göstərilmir → refresh spam etmir)
                 var changeMessage = design.NotifyOnBalanceChange ? design.EffectiveBalanceChangeText : null;
-                foreach (var f in design.EffectiveFields(snapshot.TemplateType))
+                foreach (var f in design.EffectiveFields(snapshot.TemplateType, snapshot.SeparateStamps))
                 {
                     if (f.Slot == CardFieldSlot.Hidden) continue;
                     if (!values.TryGetValue(f.Id, out var v) || string.IsNullOrWhiteSpace(v.Value)) continue;
@@ -320,7 +320,8 @@ public sealed class AppleWalletService : IAppleWalletService
                     }
                 }
 
-                if (isProgressBased)
+                // "Cashback + Möhür": möhür ikonları yüklənibsə strip cari addım ikonudur
+                if (isProgressBased || (snapshot.SeparateStamps && snapshot.IconUrls.Count > 0))
                 {
                     // Progress icons grid: strip = cari addım ikonu (strip → hero fallback)
                     stripImageUrl = PickProgressIconBySteps(snapshot.IconUrls, displaySteps, snapshot.TotalSteps);

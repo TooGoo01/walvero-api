@@ -24,6 +24,11 @@ namespace Loyalty.DataAccess.Entities.Main
 
         public bool IsMainBranch { get; set; } = false;
         public bool HideInApp { get; set; } = false; // App listinqlərindən gizlədir; slug URL, skaner, POS, tranzaksiyalar işləyir (IsActive=false-dan fərqli)
+        /// <summary>
+        /// Bu filialda ilk sifariş (xoş gəldin) bonusu verilmir və buradakı alışlar "ilk alış" sayılmır —
+        /// müştəri bonusu başqa filialdakı ilk alışında alır.
+        /// </summary>
+        public bool DisableWelcomeBonus { get; set; } = false;
         public string? AppDisplayName { get; set; } // Doludursa app kartlarında "Branch — Tenant" əvəzinə yalnız bu göstərilir
 
         // AI köməkçi (place-discovery) axtarış üçün admin təyin etdiyi açar sözlər: cuisine ("burger"),

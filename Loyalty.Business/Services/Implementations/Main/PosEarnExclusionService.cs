@@ -759,8 +759,13 @@ namespace Loyalty.Business.Services.Implementations.Main
             var total = request.TotalSum ?? request.Items.Sum(i => i.Sum - i.DiscountSum);
             var wallet = Math.Max(0m, request.WalletSum);
 
-            var baseResult = EarnExclusionMath.Compute(lines, discounts, total, wallet, request.IsProgress, map);
             var stamp = EarnExclusionMath.ApplyEarnRules(lines, RuleFor, _ => false, map);
+            // OrderClosed ilə eyni: hibrid kartda qaydalı (möhür) sətirlər faiz bazasından çıxır; ilk sifariş bonusunda yox
+            bool hybrid = request.Hybrid && !request.IsProgress;
+            bool splitLines = hybrid && !request.WelcomeOrder;
+            var baseResult = EarnExclusionMath.Compute(lines, discounts, total, wallet, request.IsProgress, map,
+                splitLines ? stamp.RuleLines : null);
+            if (hybrid && request.WelcomeOrder) stamp.Steps = 0;
             var legacyBase = request.IsProgress ? total : Math.Max(0m, total - wallet);
 
             var result = new EarnExclusionSimulateResultDto
@@ -769,6 +774,7 @@ namespace Loyalty.Business.Services.Implementations.Main
                 EarnBase = legacyBase,
                 CashbackBase = baseResult.CashbackBase,
                 ExcludedNet = baseResult.ExcludedNet,
+                RuleLinesNet = baseResult.RuleLinesNet,
                 Steps = stamp.Steps,
                 ProductPoints = stamp.Points,
                 AnyEarnRuleMatched = stamp.AnyRuleMatched,

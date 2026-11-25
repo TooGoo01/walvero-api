@@ -40,8 +40,22 @@ namespace Loyalty.DataAccess.Entities.Main
                 ? CardTemplateType.PointsBased
                 : TemplateType;
 
+        /// <summary>
+        /// "Cashback + Möhür": xal/cashback kartı əlavə olaraq möhür də yığır (kassa sifarişində möhür məhsullarına
+        /// möhür, qalanlarına faiz). Yalnız PointsBased / TierBased template-də mənalıdır. Bax: HasSeparateStamps.
+        /// </summary>
+        public bool StampsWithCashback { get; set; } = false;
+
+        /// <summary>
+        /// Kartda iki ayrı balans var: CurrentPoints = pul, CurrentSteps / CompletedCycles = möhür (bir-birindən asılı deyil).
+        /// Möhür kartında (ProgressBased) isə CurrentPoints möhür cəmidir — orada bu false-dur.
+        /// </summary>
+        [System.ComponentModel.DataAnnotations.Schema.NotMapped]
+        public bool HasSeparateStamps =>
+            StampsWithCashback && EffectiveType != CardTemplateType.ProgressBased && !RewardAsPoints;
+
         // Progress Settings
-        public int TotalSteps { get; set; } = 10;                     // məs: 10 qəhvə
+        public int TotalSteps { get; set; } = 10;                   // məs: 10 qəhvə
         public string StepLabel { get; set; } = "Coffee";              // "Coffee", "Visit", "Purchase"
         public string RewardDescription { get; set; } = string.Empty;  // "Get 1 FREE coffee"
         public string? FreeRewardLabel { get; set; }                   // "Pulsuz içki", "Burger" və s. (nullable, default: "Pulsuz içki")

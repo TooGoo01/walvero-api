@@ -25,7 +25,13 @@ namespace Loyalty.WebAPI.Middleware
 
         public async Task InvokeAsync(HttpContext context)
         {
-            if (!_rewriter.IsEnabled)
+            // Server-Sent Events (məs. chatbot AskStream) buferlənməməlidir: bu middleware cavabı tam
+            // yaddaşda toplayır, axın isə yalnız sonda birdəfəyə çatardı. Belə endpoint-lər URL-ləri
+            // özləri BlobUrlRewriter.RewriteAll ilə əvəz edir.
+            var wantsEventStream = context.Request.Headers.Accept.ToString()
+                .Contains("text/event-stream", StringComparison.OrdinalIgnoreCase);
+
+            if (!_rewriter.IsEnabled || wantsEventStream)
             {
                 await _next(context);
                 return;

@@ -19,6 +19,8 @@ namespace Loyalty.Business.Dtos.Get.Main.Branch
         public string? WorkingHoursJson { get; set; }
         public bool IsMainBranch { get; set; }
         public bool HideInApp { get; set; }
+        /// <summary>Bu filialda ilk sifariş (xoş gəldin) bonusu tətbiq olunmur.</summary>
+        public bool DisableWelcomeBonus { get; set; }
         public string? AppDisplayName { get; set; }
         public string? Keywords { get; set; } // AI köməkçi axtarış açar sözləri
         public bool IsActive { get; set; }

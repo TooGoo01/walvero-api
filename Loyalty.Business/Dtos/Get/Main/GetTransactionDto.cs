@@ -16,6 +16,8 @@ namespace Loyalty.Business.Dtos.Get.Main
         public TransactionType Type { get; set; }
         public RedeemStatus Status { get; set; }
         public decimal Points { get; set; }
+        /// <summary>Points / BalanceAfter vahidi: 0 = kartın növünə görə, 1 = möhür ("Cashback + Möhür" kartı).</summary>
+        public TransactionUnit Unit { get; set; }
         public decimal? Amount { get; set; }
 
         public string? Description { get; set; }

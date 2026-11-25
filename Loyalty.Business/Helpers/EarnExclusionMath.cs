@@ -125,6 +125,8 @@ namespace Loyalty.Business.Helpers
         /// <summary>Bonusdan çıxılan xalis məbləğ (endirim və proporsional payla).</summary>
         public decimal ExcludedNet { get; init; }
         public List<EarnBlockedLine> BlockedLines { get; init; } = new();
+        /// <summary>"Cashback + Möhür": məhsul qaydası ilə qazanan (möhür) sətirlərin bazadan çıxılan xalis məbləği.</summary>
+        public decimal RuleLinesNet { get; init; }
 
         public bool AnyBlocked => BlockedLines.Count > 0;
     }
@@ -138,6 +140,11 @@ namespace Loyalty.Business.Helpers
         public bool AnyRuleMatched { get; set; }
         /// <summary>Qaydası olan, amma BlockStamps səbəbindən sayılmayan ədəd.</summary>
         public decimal SkippedUnits { get; set; }
+        /// <summary>
+        /// Məhsul qaydası uyğun gələn sətirlərin indeksləri (hədiyyə sətirləri daxil deyil). "Cashback + Möhür"
+        /// kartında bu sətirlər faiz bazasından çıxır: bir məhsula həm möhür, həm cashback yazılmır.
+        /// </summary>
+        public HashSet<int> RuleLines { get; } = new();
     }
 
     public static class EarnExclusionMath
@@ -154,14 +161,16 @@ namespace Loyalty.Business.Helpers
             decimal totalSum,
             decimal walletRedeemSum,
             bool isProgress,
-            EarnExclusionMap map)
+            EarnExclusionMap map,
+            IReadOnlySet<int>? ruleLines = null)
         {
             var legacyBase = isProgress ? totalSum : Math.Max(0m, totalSum - walletRedeemSum);
-            if (map.IsEmpty || items.Count == 0)
+            bool hasRuleLines = ruleLines is { Count: > 0 };
+            if (items.Count == 0 || (map.IsEmpty && !hasRuleLines))
                 return new EarnBaseResult { CashbackBase = legacyBase };
 
             var blocks = items.Select(i => map.Blocked(i.ProductId, i.ProductNumber, i.CategoryId)).ToList();
-            if (blocks.All(b => b == null))
+            if (!hasRuleLines && blocks.All(b => b == null))
                 return new EarnBaseResult { CashbackBase = legacyBase };
 
             // Sətirləri ProductId üzrə qruplaşdır (DiscountByItem yalnız ProductId verir); ID-siz sətir öz qrupudur.
@@ -193,15 +202,20 @@ namespace Loyalty.Business.Helpers
 
             var blockedLines = new List<EarnBlockedLine>();
             decimal excluded = 0m;
+            decimal ruleNet = 0m;
             for (int i = 0; i < items.Count; i++)
             {
                 var block = blocks[i];
-                if (block == null) continue;
+                bool ruleLine = hasRuleLines && ruleLines!.Contains(i);
+                if (block == null && !ruleLine) continue;
                 var k = KeyOf(i);
                 var gross = grossByKey[k];
                 var lineNet = gross > 0m ? netByKey[k] * (Math.Max(0m, items[i].Sum) / gross) * factor : 0m;
-                if (block.BlockCashback) excluded += lineNet;
-                blockedLines.Add(new EarnBlockedLine(items[i].ProductId, items[i].Name, items[i].Amount, Round2(lineNet), block));
+                // Sətir həm bloklanıb, həm qaydalıdırsa bazadan bir dəfə çıxılır
+                if (ruleLine || block?.BlockCashback == true) excluded += lineNet;
+                if (ruleLine) ruleNet += lineNet;
+                if (block != null)
+                    blockedLines.Add(new EarnBlockedLine(items[i].ProductId, items[i].Name, items[i].Amount, Round2(lineNet), block));
             }
 
             excluded = Math.Min(Math.Max(0m, excluded), Math.Max(0m, totalSum));
@@ -220,7 +234,8 @@ namespace Loyalty.Business.Helpers
             return new EarnBaseResult
             {
                 CashbackBase = Round2(cashbackBase),
-                ExcludedNet = Round2(excluded),
+                ExcludedNet = Round2(Math.Max(0m, excluded - ruleNet)),
+                RuleLinesNet = Round2(ruleNet),
                 BlockedLines = blockedLines
             };
         }
@@ -237,13 +252,15 @@ namespace Loyalty.Business.Helpers
             EarnExclusionMap map)
         {
             var result = new StampEarnResult();
-            foreach (var item in items)
+            for (int idx = 0; idx < items.Count; idx++)
             {
+                var item = items[idx];
                 if (string.IsNullOrWhiteSpace(item.ProductId) && string.IsNullOrWhiteSpace(item.ProductNumber)) continue;
                 if (isRedeemed(item)) continue;
                 var rule = ruleFor(item);
                 if (rule == null) continue;
                 result.AnyRuleMatched = true;
+                result.RuleLines.Add(idx);
                 if (map.Blocked(item.ProductId, item.ProductNumber, item.CategoryId)?.BlockStamps == true)
                 {
                     result.SkippedUnits += item.Amount;

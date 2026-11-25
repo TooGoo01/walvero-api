@@ -187,6 +187,7 @@ namespace Loyalty.Business.Services.Implementations.Main
                 };
 
             if (dto.HideInApp.HasValue) branch.HideInApp = dto.HideInApp.Value;
+            if (dto.DisableWelcomeBonus.HasValue) branch.DisableWelcomeBonus = dto.DisableWelcomeBonus.Value;
             if (dto.Keywords != null) branch.Keywords = dto.Keywords;
             // Boş string göndərilsə sahə silinir (app "Branch — Tenant" formatına qayıdır)
             if (dto.AppDisplayName != null)

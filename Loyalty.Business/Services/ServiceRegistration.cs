@@ -170,6 +170,7 @@ namespace Loyalty.Business.Services
             services.AddScoped<IEarnExclusionResolver>(sp => sp.GetRequiredService<PosEarnExclusionService>());
             services.AddScoped<IPosNomenclatureJobs>(sp => sp.GetRequiredService<PosEarnExclusionService>());
             services.AddScoped<IPosObservedProductRecorder>(sp => sp.GetRequiredService<PosEarnExclusionService>());
+            services.AddScoped<IPosEarnBlockRuleService, PosEarnBlockRuleService>();
             services.AddScoped<IPosLoyaltyDiscountTypeService, PosLoyaltyDiscountTypeService>();
             // iiko proqram qaydaları (read-only, tenant admin) — canlı iiko + 5 dəq cache
             services.AddScoped<IIikoRulesService, IikoRulesService>();
@@ -204,6 +205,8 @@ namespace Loyalty.Business.Services
             services.AddScoped<ICustomerAssistantTools, CustomerAssistantTools>();
             // Azure OpenAI ayarları: DB AppSettings (ai.openai.*) → config; 3 AI servisi eyni mənbədən oxuyur
             services.AddSingleton<IAzureOpenAiConfigProvider, AzureOpenAiConfigProvider>();
+            services.AddScoped<IAssistantOfferSearch, AssistantOfferSearch>();
+            services.AddScoped<IChatbotLogService, ChatbotLogService>();
             services.AddScoped<IPlaceAssistantService, AzureOpenAiPlaceAssistantService>();
             services.AddScoped<IWalletPushJob, WalletPushJob>();
             services.AddScoped<IWalletPassHandover, WalletPassHandover>();

@@ -2,6 +2,7 @@ using Loyalty.Business.Helpers;
 using Loyalty.Business.Dtos.Chatbot;
 using Loyalty.Business.Services.Abstractions.Main;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using System;
 using System.Collections.Generic;
@@ -26,10 +27,11 @@ namespace Loyalty.Business.Services.Implementations.Main
 
         private readonly IHttpClientFactory _httpFactory;
         private readonly IAzureOpenAiConfigProvider _aiConfig;
-        private readonly IPlaceSearchService _placeSearch;
-        private readonly IMenuSearchService _menuSearch;
-        private readonly IReferencePlaceService _referencePlace;
         private readonly ICustomerAssistantTools _customerTools;
+        private readonly IChatbotLogService _chatLog;
+        private readonly ITenantProvider _tenantProvider;
+        private readonly IServiceScopeFactory _scopes;
+        private readonly ToolDeps _deps;
         private readonly ILogger<AzureOpenAiPlaceAssistantService> _logger;
 
         private const int MaxToolIterations = 5;
@@ -41,23 +43,32 @@ namespace Loyalty.Business.Services.Implementations.Main
             IMenuSearchService menuSearch,
             IReferencePlaceService referencePlace,
             ICustomerAssistantTools customerTools,
+            IAssistantOfferSearch offerSearch,
+            IChatbotLogService chatLog,
+            ITenantProvider tenantProvider,
+            IServiceScopeFactory scopes,
             ILogger<AzureOpenAiPlaceAssistantService> logger)
         {
-            _menuSearch = menuSearch;
-            _referencePlace = referencePlace;
             _httpFactory = httpFactory;
             _aiConfig = aiConfig;
-            _placeSearch = placeSearch;
             _customerTools = customerTools;
+            _chatLog = chatLog;
+            _tenantProvider = tenantProvider;
+            _scopes = scopes;
+            _deps = new ToolDeps(placeSearch, menuSearch, referencePlace, customerTools, offerSearch);
             _logger = logger;
         }
 
         public Task<AssistantReply> AskAsync(ChatbotAskRequest request, CancellationToken ct = default)
-            => AskCoreAsync(request, trace: null, isAuthOverride: null, ct);
+            => AskCoreAsync(request, trace: null, isAuthOverride: null, emit: null, ct);
+
+        public Task<AssistantReply> AskStreamAsync(
+            ChatbotAskRequest request, Func<AssistantStreamEvent, Task> emit, CancellationToken ct = default)
+            => AskCoreAsync(request, trace: null, isAuthOverride: null, emit, ct);
 
         /// <summary>
         /// Super admin simulyasiyası: EYNİ pipeline (AskCoreAsync) + hər mərhələnin trace-i.
-        /// Prod yolu üçün sıfır risk — trace null olduqda davranış dəyişmir.
+        /// Prod yolu üçün sıfır risk — trace null olduqda davranış dəyişmir. Simulyasiya loga yazılmır.
         /// </summary>
         public async Task<ChatbotSimulationResult> SimulateAsync(ChatbotSimulateRequest request, CancellationToken ct = default)
         {
@@ -66,7 +77,7 @@ namespace Loyalty.Business.Services.Implementations.Main
             AssistantReply reply;
             try
             {
-                reply = await AskCoreAsync(request, trace, request.ForceAnonymous ? false : (bool?)null, ct);
+                reply = await AskCoreAsync(request, trace, request.ForceAnonymous ? false : (bool?)null, emit: null, ct);
             }
             catch (Exception ex)
             {
@@ -78,8 +89,69 @@ namespace Loyalty.Business.Services.Implementations.Main
             return new ChatbotSimulationResult { Reply = reply, Trace = trace };
         }
 
+        /// <summary>Bir sorğunun ölçüləri — sonda loga yazılır.</summary>
+        private sealed class RunStats
+        {
+            public int Iterations;
+            public int PromptTokens;
+            public int CompletionTokens;
+            public string? Error;
+            public string? Deployment;
+            public bool IsAuth;
+            public List<ChatLogToolDto> Tools { get; } = new();
+        }
+
+        /// <summary>Dövrəni işlədir, real sorğularda (trace yoxdur) nəticəni loga yazır.</summary>
         private async Task<AssistantReply> AskCoreAsync(
-            ChatbotAskRequest request, SimulationTrace? trace, bool? isAuthOverride, CancellationToken ct)
+            ChatbotAskRequest request, SimulationTrace? trace, bool? isAuthOverride,
+            Func<AssistantStreamEvent, Task>? emit, CancellationToken ct)
+        {
+            var run = new RunStats();
+            var sw = Stopwatch.StartNew();
+            AssistantReply reply;
+            try
+            {
+                reply = await RunLoopAsync(request, trace, isAuthOverride, emit, run, ct);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw; // istifadəçi bağlantını kəsdi — cavab verəcək kimsə yoxdur
+            }
+            catch (Exception ex) when (trace is null)
+            {
+                _logger.LogError(ex, "Chatbot ask failed");
+                run.Error ??= "exception";
+                reply = new AssistantReply { Reply = "AI köməkçidə müvəqqəti xəta oldu, bir azdan yenidən yoxlayın." };
+            }
+
+            if (trace is null)
+            {
+                var question = request.Messages?
+                    .LastOrDefault(m => !string.Equals(m.Role, "assistant", StringComparison.OrdinalIgnoreCase))?.Content;
+                reply.LogId = await _chatLog.SaveAsync(new ChatLogEntry
+                {
+                    Question = question ?? string.Empty,
+                    Reply = reply.Reply,
+                    UserId = int.TryParse(_tenantProvider.CurrentUserId, out var uid) && uid > 0 ? uid : null,
+                    IsAuth = run.IsAuth,
+                    HasGeo = request.Lat.HasValue && request.Lng.HasValue,
+                    Streamed = emit is not null,
+                    Iterations = run.Iterations,
+                    PromptTokens = run.PromptTokens,
+                    CompletionTokens = run.CompletionTokens,
+                    DurationMs = (int)Math.Min(sw.ElapsedMilliseconds, int.MaxValue),
+                    PlacesCount = reply.Places.Count,
+                    Error = run.Error,
+                    Deployment = run.Deployment,
+                    Tools = run.Tools
+                });
+            }
+            return reply;
+        }
+
+        private async Task<AssistantReply> RunLoopAsync(
+            ChatbotAskRequest request, SimulationTrace? trace, bool? isAuthOverride,
+            Func<AssistantStreamEvent, Task>? emit, RunStats run, CancellationToken ct)
         {
             // Mənbə: DB AppSettings (ai.openai.*) → config (AzureOpenAI:X / AZURE_OPENAI_X). Bax AzureOpenAiConfigProvider.
             var ai = await _aiConfig.GetAsync(ct);
@@ -87,11 +159,16 @@ namespace Loyalty.Business.Services.Implementations.Main
             var apiKey = ai.ApiKey;
             var deployment = ai.Deployment;
             var apiVersion = ai.ApiVersion ?? "2024-08-01-preview";
+            run.Deployment = deployment;
+
+            bool isAuth = isAuthOverride ?? _customerTools.IsAuthenticated;
+            run.IsAuth = isAuth;
 
             if (string.IsNullOrWhiteSpace(endpoint) || string.IsNullOrWhiteSpace(apiKey) || string.IsNullOrWhiteSpace(deployment))
             {
                 _logger.LogWarning("AzureOpenAI not configured; chatbot disabled.");
                 if (trace is not null) trace.Error = "not_configured";
+                run.Error = "not_configured";
                 return new AssistantReply { Reply = "AI köməkçi hazırda əlçatan deyil." };
             }
 
@@ -99,8 +176,6 @@ namespace Loyalty.Business.Services.Implementations.Main
             // yapışdırsa belə yalnız `scheme://host` istifadə olunur (cüt-yol 404 qarşısı).
             if (Uri.TryCreate(endpoint, UriKind.Absolute, out var epUri))
                 endpoint = $"{epUri.Scheme}://{epUri.Authority}";
-
-            bool isAuth = isAuthOverride ?? _customerTools.IsAuthenticated;
 
             var systemPrompt = BuildSystemPrompt(isAuth);
             var messages = new JsonArray
@@ -143,13 +218,19 @@ namespace Loyalty.Business.Services.Implementations.Main
 
             for (int iter = 0; iter < MaxToolIterations; iter++)
             {
+                run.Iterations = iter + 1;
+
+                // Son iterasiyada tool qadağandır: model topladığı nəticələrlə cavab yazmalıdır
+                // (əvvəl limitə çatanda toplanan hər şey atılırdı).
+                bool lastIteration = iter == MaxToolIterations - 1;
+
                 // gpt-5 / reasoning modelləri: `max_tokens` yerinə `max_completion_tokens`,
                 // `temperature` yalnız default (1). Köhnə gpt-4o üçün də bu formatı işlədirik.
                 var body = new JsonObject
                 {
                     ["messages"] = messages.DeepClone(),
                     ["tools"] = tools.DeepClone(),
-                    ["tool_choice"] = "auto",
+                    ["tool_choice"] = lastIteration ? "none" : "auto",
                     ["max_completion_tokens"] = 1200
                 };
                 if (!string.Equals(reasoningEffort, "omit", StringComparison.OrdinalIgnoreCase))
@@ -169,56 +250,81 @@ namespace Loyalty.Business.Services.Implementations.Main
                     swIter = Stopwatch.StartNew();
                 }
 
-                using var req = new HttpRequestMessage(HttpMethod.Post, url)
+                // Streaming: mətn parçaları gəldikcə app-a ötürülür; davam sualları sətri (marker) gizlədilir.
+                SuggestionStreamFilter? filter = emit is null ? null : new SuggestionStreamFilter();
+                bool textEmitted = false;
+                Func<string, Task>? onText = null;
+                if (emit is not null)
                 {
-                    Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json")
-                };
-                req.Headers.Add("api-key", apiKey);
+                    onText = async piece =>
+                    {
+                        var safe = filter!.Append(piece);
+                        if (safe.Length == 0) return;
+                        textEmitted = true;
+                        await emit(AssistantStreamEvent.Delta(safe));
+                    };
+                }
 
-                using var resp = await client.SendAsync(req, ct);
-                var json = await resp.Content.ReadAsStringAsync(ct);
+                var turn = await CallModelAsync(client, url, apiKey!, body, onText, ct);
+
+                run.PromptTokens += turn.PromptTokens;
+                run.CompletionTokens += turn.CompletionTokens;
 
                 if (traceIter is not null)
                 {
-                    traceIter.HttpStatus = (int)resp.StatusCode;
+                    traceIter.HttpStatus = turn.Status;
                     traceIter.DurationMs = swIter!.ElapsedMilliseconds;
                 }
 
-                if (!resp.IsSuccessStatusCode)
+                if (turn.Status is < 200 or >= 300)
                 {
-                    _logger.LogError("AzureOpenAI error {Status}: {Body}", (int)resp.StatusCode, json);
-                    if (traceIter is not null) traceIter.ErrorBody = json;
+                    _logger.LogError("AzureOpenAI error {Status}: {Body}", turn.Status, turn.ErrorBody);
+                    if (traceIter is not null) traceIter.ErrorBody = turn.ErrorBody;
                     if (trace is not null) trace.Error = "http_error";
+                    run.Error = $"http_{turn.Status}";
                     return new AssistantReply { Reply = "AI köməkçidə müvəqqəti xəta oldu, bir azdan yenidən yoxlayın." };
                 }
 
-                JsonNode? root = JsonNode.Parse(json);
-                var message = root?["choices"]?[0]?["message"]?.AsObject();
+                var message = turn.Message;
                 if (message is null)
                 {
                     if (trace is not null) trace.Error = "no_message";
+                    run.Error = "no_message";
                     return new AssistantReply { Reply = "Cavab alına bilmədi." };
                 }
 
                 if (traceIter is not null)
                 {
                     traceIter.RawModelMessageJson = message.ToJsonString();
-                    var usage = root?["usage"];
-                    if (usage is not null)
+                    traceIter.Usage = new SimulationUsage
                     {
-                        traceIter.Usage = new SimulationUsage
-                        {
-                            PromptTokens = usage["prompt_tokens"]?.GetValue<int>() ?? 0,
-                            CompletionTokens = usage["completion_tokens"]?.GetValue<int>() ?? 0,
-                            TotalTokens = usage["total_tokens"]?.GetValue<int>() ?? 0
-                        };
-                    }
+                        PromptTokens = turn.PromptTokens,
+                        CompletionTokens = turn.CompletionTokens,
+                        TotalTokens = turn.TotalTokens
+                    };
                 }
 
-                var toolCalls = message["tool_calls"]?.AsArray();
+                var toolCalls = message["tool_calls"] as JsonArray;
                 if (toolCalls is null || toolCalls.Count == 0)
                 {
-                    var content = message["content"]?.GetValue<string>() ?? string.Empty;
+                    var raw = GetString(message["content"]) ?? string.Empty;
+                    var (content, suggestions) = AssistantSuggestions.Split(raw);
+
+                    if (emit is not null)
+                    {
+                        var rest = filter!.Flush();
+                        if (rest.Length > 0) await emit(AssistantStreamEvent.Delta(rest));
+                    }
+
+                    if (content.Length == 0)
+                    {
+                        // Token limiti cavab yazılmadan bitib (reasoning modellərində olur) və ya model boş qaytarıb.
+                        run.Error = turn.FinishReason == "length" ? "length" : "empty";
+                        if (trace is not null) trace.Error = run.Error;
+                        content = "Cavab alına bilmədi, zəhmət olmasa sualı bir az fərqli yazın.";
+                        suggestions.Clear();
+                    }
+
                     if (traceIter is not null) traceIter.Content = content;
                     // Kartlar cavabı izləsin: yalnız adı cavabda keçən məkanlar, cavabdakı sıra ilə
                     var cards = ReplyCardFilter.Filter(collectedPlaces, content);
@@ -227,45 +333,97 @@ namespace Loyalty.Business.Services.Implementations.Main
                         trace.FinalReply = content;
                         trace.Places = cards;
                     }
-                    return new AssistantReply { Reply = content, Places = cards };
+                    return new AssistantReply { Reply = content, Places = cards, Suggestions = suggestions };
+                }
+
+                // Model tool çağırışından əvvəl mətn yazıbsa (qadağandır, amma ola bilər) — app onu silsin.
+                if (emit is not null)
+                {
+                    if (textEmitted) await emit(AssistantStreamEvent.Reset());
+                    await emit(AssistantStreamEvent.Status(StatusKind(toolCalls)));
                 }
 
                 // Assistant tool-call mesajını olduğu kimi geri əlavə et.
                 messages.Add(message.DeepClone());
 
-                foreach (var tcNode in toolCalls)
+                var calls = toolCalls.Select(tcNode =>
                 {
                     var tc = tcNode!.AsObject();
-                    var id = tc["id"]?.GetValue<string>() ?? "";
-                    var fn = tc["function"]?.AsObject();
-                    var name = fn?["name"]?.GetValue<string>() ?? "";
-                    var argsRaw = fn?["arguments"]?.GetValue<string>() ?? "{}";
+                    var fn = tc["function"] as JsonObject;
+                    return (
+                        Id: GetString(tc["id"]) ?? "",
+                        Name: GetString(fn?["name"]) ?? "",
+                        Args: GetString(fn?["arguments"]) ?? "{}");
+                }).ToList();
 
-                    var swTool = traceIter is null ? null : Stopwatch.StartNew();
-                    string resultJson = await DispatchToolAsync(name, argsRaw, request, isAuth, collectedPlaces, ct);
+                // Tool-lar bir-birindən asılı deyil. Birdən çoxdursa paralel işləyir — hərəsi öz DI scope-unda,
+                // çünki axtarış servisləri eyni scoped DbContext-i paylaşır və o, paralel sorğunu dəstəkləmir.
+                ToolOutcome[] outcomes;
+                if (calls.Count == 1)
+                {
+                    outcomes = new[] { await RunToolAsync(_deps, calls[0].Name, calls[0].Args, request, isAuth, ct) };
+                }
+                else
+                {
+                    outcomes = await Task.WhenAll(calls.Select(async c =>
+                    {
+                        await using var scope = _scopes.CreateAsyncScope();
+                        var sp = scope.ServiceProvider;
+                        var deps = new ToolDeps(
+                            sp.GetRequiredService<IPlaceSearchService>(),
+                            sp.GetRequiredService<IMenuSearchService>(),
+                            sp.GetRequiredService<IReferencePlaceService>(),
+                            sp.GetRequiredService<ICustomerAssistantTools>(),
+                            sp.GetRequiredService<IAssistantOfferSearch>());
+                        return await RunToolAsync(deps, c.Name, c.Args, request, isAuth, ct);
+                    }));
+                }
+
+                for (int i = 0; i < calls.Count; i++)
+                {
+                    var call = calls[i];
+                    var outcome = outcomes[i];
+
+                    foreach (var p in outcome.Places)
+                    {
+                        bool exists = p.NotInApp
+                            ? collectedPlaces.Any(x => x.NotInApp && x.Name == p.Name)
+                            : collectedPlaces.Any(x => x.BranchId == p.BranchId);
+                        if (!exists) collectedPlaces.Add(p);
+                    }
+
+                    run.Tools.Add(new ChatLogToolDto
+                    {
+                        Name = call.Name,
+                        Args = call.Args.Length <= 500 ? call.Args : call.Args[..500],
+                        Ms = outcome.Ms,
+                        Count = outcome.Count
+                    });
+
                     traceIter?.ToolCalls.Add(new SimulationToolCall
                     {
-                        Name = name,
-                        ArgumentsJson = argsRaw,
-                        ResultJson = resultJson,
-                        DurationMs = swTool?.ElapsedMilliseconds ?? 0
+                        Name = call.Name,
+                        ArgumentsJson = call.Args,
+                        ResultJson = outcome.Json,
+                        DurationMs = outcome.Ms
                     });
 
                     messages.Add(new JsonObject
                     {
                         ["role"] = "tool",
-                        ["tool_call_id"] = id,
-                        ["content"] = resultJson
+                        ["tool_call_id"] = call.Id,
+                        ["content"] = outcome.Json
                     });
                 }
             }
 
-            // Tool loop limitə çatdı — sonuncu keçidi mətn üçün istifadə et.
+            // Buraya düşmək olmaz: son iterasiyada tool_choice="none" olduğu üçün model mətn qaytarmalıdır.
             if (trace is not null)
             {
                 trace.Error = "max_iterations";
                 trace.Places = collectedPlaces;
             }
+            run.Error = "max_iterations";
             return new AssistantReply
             {
                 Reply = "Sorğunu tam emal edə bilmədim, zəhmət olmasa daha dəqiq yazın.",
@@ -273,186 +431,451 @@ namespace Loyalty.Business.Services.Implementations.Main
             };
         }
 
+        /// <summary>App-da "nə axtarılır" statusu üçün tool qrupunun adı.</summary>
+        private static string StatusKind(JsonArray toolCalls)
+        {
+            var names = toolCalls
+                .Select(t => GetString((t as JsonObject)?["function"]?["name"]) ?? "")
+                .ToList();
+            if (names.Any(n => n.StartsWith("get_my_", StringComparison.Ordinal))) return "account";
+            if (names.Any(n => n == "search_offers")) return "offers";
+            if (names.Any(n => n.Contains("menu", StringComparison.Ordinal))) return "menu";
+            return "places";
+        }
+
+        // ---------------------------------------------------------------------------------------
+        // Model çağırışı (retry + streaming)
+        // ---------------------------------------------------------------------------------------
+
+        private sealed class ModelTurn
+        {
+            public int Status;
+            public string? ErrorBody;
+            public JsonObject? Message;
+            public string? FinishReason;
+            public int PromptTokens;
+            public int CompletionTokens;
+            public int TotalTokens;
+        }
+
+        private const int MaxModelRetries = 2;
+
+        /// <summary>
+        /// Bir chat/completions çağırışı. 429 və 5xx-də qısa fasilə ilə təkrar cəhd edir (Retry-After-a hörmət edir).
+        /// <paramref name="onText"/> verilibsə streaming rejimində işləyir və mətn parçalarını ötürür.
+        /// </summary>
+        private async Task<ModelTurn> CallModelAsync(
+            HttpClient client, string url, string apiKey, JsonObject body,
+            Func<string, Task>? onText, CancellationToken ct)
+        {
+            bool streaming = onText is not null;
+            bool includeUsage = streaming;
+
+            for (int attempt = 0; ; attempt++)
+            {
+                var payload = (JsonObject)body.DeepClone();
+                if (streaming)
+                {
+                    payload["stream"] = true;
+                    if (includeUsage)
+                        payload["stream_options"] = new JsonObject { ["include_usage"] = true };
+                }
+
+                using var req = new HttpRequestMessage(HttpMethod.Post, url)
+                {
+                    Content = new StringContent(payload.ToJsonString(), Encoding.UTF8, "application/json")
+                };
+                req.Headers.Add("api-key", apiKey);
+
+                HttpResponseMessage resp;
+                try
+                {
+                    resp = await client.SendAsync(req,
+                        streaming ? HttpCompletionOption.ResponseHeadersRead : HttpCompletionOption.ResponseContentRead, ct);
+                }
+                catch (HttpRequestException ex) when (attempt < MaxModelRetries)
+                {
+                    _logger.LogWarning(ex, "AzureOpenAI request failed (attempt {Attempt}); retrying.", attempt + 1);
+                    await Task.Delay(RetryDelay(attempt, null), ct);
+                    continue;
+                }
+
+                using (resp)
+                {
+                    if (!resp.IsSuccessStatusCode)
+                    {
+                        var errorBody = await resp.Content.ReadAsStringAsync(ct);
+                        var status = (int)resp.StatusCode;
+
+                        // Köhnə api-version stream_options tanımaya bilər — onsuz bir dəfə də yoxla.
+                        if (status == 400 && includeUsage && errorBody.Contains("stream_options", StringComparison.OrdinalIgnoreCase))
+                        {
+                            includeUsage = false;
+                            attempt--;
+                            continue;
+                        }
+
+                        bool retryable = status == 429 || status >= 500;
+                        if (retryable && attempt < MaxModelRetries)
+                        {
+                            _logger.LogWarning("AzureOpenAI {Status} (attempt {Attempt}); retrying.", status, attempt + 1);
+                            await Task.Delay(RetryDelay(attempt, resp.Headers.RetryAfter?.Delta), ct);
+                            continue;
+                        }
+                        return new ModelTurn { Status = status, ErrorBody = errorBody };
+                    }
+
+                    return streaming
+                        ? await ReadStreamAsync(resp, onText!, ct)
+                        : ParseCompletion((int)resp.StatusCode, await resp.Content.ReadAsStringAsync(ct));
+                }
+            }
+        }
+
+        /// <summary>Təkrar cəhddən əvvəl gözləmə: Retry-After (max 5 s) və ya 0.8 s, 1.6 s.</summary>
+        private static TimeSpan RetryDelay(int attempt, TimeSpan? retryAfter)
+        {
+            var max = TimeSpan.FromSeconds(5);
+            if (retryAfter is { } ra && ra > TimeSpan.Zero) return ra < max ? ra : max;
+            return TimeSpan.FromMilliseconds(800 * Math.Pow(2, attempt));
+        }
+
+        private static ModelTurn ParseCompletion(int status, string json)
+        {
+            var turn = new ModelTurn { Status = status };
+            JsonNode? root = JsonNode.Parse(json);
+            var choice = (root?["choices"] as JsonArray)?.FirstOrDefault();
+            turn.Message = choice?["message"] as JsonObject;
+            turn.FinishReason = GetString(choice?["finish_reason"]);
+            ReadUsage(root?["usage"], turn);
+            return turn;
+        }
+
+        /// <summary>SSE axınını oxuyur: mətn parçalarını ötürür, tool çağırışlarını index-ə görə yığır.</summary>
+        private static async Task<ModelTurn> ReadStreamAsync(
+            HttpResponseMessage resp, Func<string, Task> onText, CancellationToken ct)
+        {
+            var turn = new ModelTurn { Status = (int)resp.StatusCode };
+            var content = new StringBuilder();
+            var calls = new SortedDictionary<int, (string Id, string Name, StringBuilder Args)>();
+
+            await using var stream = await resp.Content.ReadAsStreamAsync(ct);
+            using var reader = new System.IO.StreamReader(stream, Encoding.UTF8);
+
+            string? line;
+            while ((line = await reader.ReadLineAsync(ct)) is not null)
+            {
+                if (!line.StartsWith("data:", StringComparison.Ordinal)) continue;
+                var data = line[5..].Trim();
+                if (data.Length == 0) continue;
+                if (data == "[DONE]") break;
+
+                JsonNode? chunk;
+                try { chunk = JsonNode.Parse(data); }
+                catch (JsonException) { continue; }
+
+                ReadUsage(chunk?["usage"], turn);
+
+                // Azure ilk parçada boş `choices` (content filter nəticəsi) göndərə bilər.
+                var choice = (chunk?["choices"] as JsonArray)?.FirstOrDefault();
+                if (choice is null) continue;
+
+                var finish = GetString(choice["finish_reason"]);
+                if (finish is not null) turn.FinishReason = finish;
+
+                var delta = choice["delta"] as JsonObject;
+                if (delta is null) continue;
+
+                var piece = GetString(delta["content"]);
+                if (!string.IsNullOrEmpty(piece))
+                {
+                    content.Append(piece);
+                    await onText(piece);
+                }
+
+                if (delta["tool_calls"] is JsonArray tcs)
+                {
+                    foreach (var tcNode in tcs)
+                    {
+                        if (tcNode is not JsonObject tc) continue;
+                        var index = (int)(GetDouble(tc["index"]) ?? 0);
+                        if (!calls.TryGetValue(index, out var acc))
+                            acc = (string.Empty, string.Empty, new StringBuilder());
+
+                        var id = GetString(tc["id"]);
+                        var fn = tc["function"] as JsonObject;
+                        var name = GetString(fn?["name"]);
+                        var args = GetString(fn?["arguments"]);
+                        if (!string.IsNullOrEmpty(args)) acc.Args.Append(args);
+
+                        calls[index] = (
+                            string.IsNullOrEmpty(id) ? acc.Id : id,
+                            string.IsNullOrEmpty(name) ? acc.Name : name,
+                            acc.Args);
+                    }
+                }
+            }
+
+            var message = new JsonObject
+            {
+                ["role"] = "assistant",
+                ["content"] = content.Length > 0 ? content.ToString() : null
+            };
+            if (calls.Count > 0)
+            {
+                var arr = new JsonArray();
+                foreach (var c in calls.Values)
+                {
+                    arr.Add(new JsonObject
+                    {
+                        ["id"] = c.Id,
+                        ["type"] = "function",
+                        ["function"] = new JsonObject
+                        {
+                            ["name"] = c.Name,
+                            ["arguments"] = c.Args.Length > 0 ? c.Args.ToString() : "{}"
+                        }
+                    });
+                }
+                message["tool_calls"] = arr;
+            }
+            turn.Message = message;
+            return turn;
+        }
+
+        private static void ReadUsage(JsonNode? usage, ModelTurn turn)
+        {
+            if (usage is not JsonObject) return;
+            turn.PromptTokens = (int)(GetDouble(usage["prompt_tokens"]) ?? 0);
+            turn.CompletionTokens = (int)(GetDouble(usage["completion_tokens"]) ?? 0);
+            turn.TotalTokens = (int)(GetDouble(usage["total_tokens"]) ?? 0);
+        }
+
         /// <summary>API key-i maskala: ilk 4 + … + son 4 (qısadırsa ****).</summary>
         private static string MaskKey(string key)
             => key.Length < 12 ? "****" : $"{key[..4]}…{key[^4..]}";
 
-        private async Task<string> DispatchToolAsync(
-            string name, string argsRaw, ChatbotAskRequest request, bool isAuth,
-            List<PlaceResultDto> collectedPlaces, CancellationToken ct)
+        // ---------------------------------------------------------------------------------------
+        // Tool icrası
+        // ---------------------------------------------------------------------------------------
+
+        /// <summary>Tool-ların asılılıqları — paralel icrada hər tool üçün ayrı scope-dan götürülür.</summary>
+        private sealed record ToolDeps(
+            IPlaceSearchService PlaceSearch,
+            IMenuSearchService MenuSearch,
+            IReferencePlaceService ReferencePlace,
+            ICustomerAssistantTools Customer,
+            IAssistantOfferSearch Offers);
+
+        private sealed class ToolOutcome
         {
+            public string Json = "{}";
+            /// <summary>Bu tool-un tapdığı məkanlar (kart üçün) — sonra ümumi siyahıya birləşdirilir.</summary>
+            public List<PlaceResultDto> Places { get; } = new();
+            /// <summary>Axtarış tool-larında nəticə sayı (log: "nəticəsiz" sorğuları tapmaq üçün).</summary>
+            public int? Count;
+            public long Ms;
+        }
+
+        private async Task<ToolOutcome> RunToolAsync(
+            ToolDeps deps, string name, string argsRaw, ChatbotAskRequest request, bool isAuth, CancellationToken ct)
+        {
+            var outcome = new ToolOutcome();
+            var sw = Stopwatch.StartNew();
             try
             {
-                JsonNode args = JsonNode.Parse(string.IsNullOrWhiteSpace(argsRaw) ? "{}" : argsRaw) ?? new JsonObject();
-
-                switch (name)
-                {
-                    case "search_places":
-                    {
-                        var query = new PlaceSearchQuery
-                        {
-                            Keywords = args["keywords"]?.AsArray()?
-                                .Select(n => GetString(n)).Where(s => !string.IsNullOrEmpty(s)).Select(s => s!).ToArray()
-                                ?? Array.Empty<string>(),
-                            CategoryName = GetString(args["categoryName"]),
-                            City = GetString(args["city"]) ?? request.City,
-                            RadiusKm = GetDouble(args["radiusKm"]),
-                            Lat = request.Lat, // geo request-dən — modeldən istəmirik
-                            Lng = request.Lng,
-                            Take = 8
-                        };
-                        var places = await _placeSearch.SearchAsync(query, ct);
-
-                        foreach (var p in places)
-                            if (!collectedPlaces.Any(x => x.BranchId == p.BranchId))
-                                collectedPlaces.Add(p);
-
-                        return Serialize(places.Select(p => new
-                        {
-                            p.TenantId, p.BranchId, p.Name, p.CategoryName, p.Address,
-                            p.DistanceKm, p.Keywords,
-                            menuHints = p.MenuHints, // sorğuya uyğun menyu kateqoriyaları
-                            p.Phone,
-                            menuInApp = p.Menu.InApp, p.Menu.ExternalMenuUrl
-                        }));
-                    }
-
-                    case "search_menu_items":
-                    {
-                        var mq = new MenuItemSearchQuery
-                        {
-                            Keywords = args["keywords"]?.AsArray()?
-                                .Select(n => GetString(n)).Where(s => !string.IsNullOrEmpty(s)).Select(s => s!).ToArray()
-                                ?? Array.Empty<string>(),
-                            PlaceName = GetString(args["placeName"]),
-                            RadiusKm = GetDouble(args["radiusKm"]),
-                            Lat = request.Lat,
-                            Lng = request.Lng,
-                            Take = 8
-                        };
-                        var hits = await _menuSearch.SearchAsync(mq, ct);
-
-                        foreach (var h in hits)
-                            if (!collectedPlaces.Any(x => x.BranchId == h.Place.BranchId))
-                                collectedPlaces.Add(h.Place);
-
-                        return Serialize(hits.Select(h => new
-                        {
-                            h.Place.TenantId, h.Place.BranchId,
-                            place = h.Place.Name,
-                            h.Place.Address, h.Place.DistanceKm,
-                            dish = h.DishName, h.Description,
-                            price = h.Price,
-                            regularPrice = h.RegularPrice, // endirim varsa adi qiymət
-                            h.CurrencySign,
-                            menuInApp = h.Place.Menu.InApp
-                        }));
-                    }
-
-                    case "get_place_menu":
-                    {
-                        var placeName = GetString(args["placeName"]) ?? string.Empty;
-                        var categoryName = GetString(args["categoryName"]);
-                        var overview = await _menuSearch.GetPlaceMenuAsync(placeName, categoryName, ct);
-                        if (overview is not null) return Serialize(overview);
-
-                        // Walvero-da yoxdur → xarici bilik bazasında axtar (model ikinci addım atmasın deyə burada)
-                        var rpFallback = await _referencePlace.FindByNameAsync(placeName, ct);
-                        if (rpFallback is null) return "{\"error\":\"place_not_found\"}";
-                        if (string.IsNullOrWhiteSpace(rpFallback.MenuJson))
-                            return Serialize(new { rpFallback.Name, error = "menu_not_available", rpFallback.MenuUrl, rpFallback.Address, notInApp = true });
-                        const int maxFallbackChars = 15000;
-                        if (rpFallback.MenuJson!.Length > maxFallbackChars)
-                            return Serialize(new { rpFallback.Name, notInApp = true, truncated = true, menuRaw = rpFallback.MenuJson[..maxFallbackChars] });
-                        return Serialize(new { rpFallback.Name, notInApp = true, menu = JsonNode.Parse(rpFallback.MenuJson) });
-                    }
-
-                    case "search_reference_places":
-                    {
-                        var kws = args["keywords"]?.AsArray()?
-                            .Select(n => GetString(n)).Where(s => !string.IsNullOrEmpty(s)).Select(s => s!).ToArray()
-                            ?? Array.Empty<string>();
-                        var area = GetString(args["area"]);
-                        // Geo request-dən (modeldən istəmirik); radiusKm yalnız yaxınlıq soruşulanda modeldən gəlir
-                        var refs = await _referencePlace.SearchAsync(kws, area, 8,
-                            request.Lat, request.Lng, GetDouble(args["radiusKm"]), ct);
-
-                        // Reference place-lər də app-a kart kimi gedir (logo + verified check + "Walvero-da deyil").
-                        // BranchId = -Id (mənfi pseudo-id) — real branch dedupe-u ilə toqquşmasın.
-                        foreach (var r in refs)
-                            if (!collectedPlaces.Any(x => x.NotInApp && x.Name == r.Name))
-                                collectedPlaces.Add(new PlaceResultDto
-                                {
-                                    TenantId = 0,
-                                    BranchId = -r.Id,
-                                    Name = r.Name,
-                                    CategoryName = r.Category,
-                                    Address = r.Address,
-                                    Phone = r.Phone,
-                                    LogoUrl = r.LogoUrl,
-                                    Verified = r.Verified,
-                                    NotInApp = true,
-                                    DistanceKm = r.DistanceKm,
-                                    Menu = new PlaceMenuDto { InApp = false, ExternalMenuUrl = r.MenuUrl }
-                                });
-
-                        // Model tool JSON-una logoUrl ƏLAVƏ OLUNMUR (token noise) — logo yalnız
-                        // Places kanalı ilə app-a gedir. MenuJson özü də göndərilmir — yalnız
-                        // hasMenu flag; model lazım olsa get_reference_place_menu çağırır.
-                        return Serialize(refs.Select(r => new
-                        {
-                            r.Name, r.Category, r.Area, r.City, r.Address,
-                            r.Description, r.Phone, r.MenuUrl,
-                            hasMenu = !string.IsNullOrWhiteSpace(r.MenuJson),
-                            verified = r.Verified, // Walvero tərəfindən yoxlanılıb — məlumat etibarlıdır
-                            distanceKm = r.DistanceKm,
-                            notInApp = true
-                        }));
-                    }
-
-                    case "get_reference_place_menu":
-                    {
-                        var placeName = GetString(args["placeName"]) ?? string.Empty;
-                        var rp = await _referencePlace.FindByNameAsync(placeName, ct);
-                        if (rp is null) return "{\"error\":\"place_not_found\"}";
-                        if (string.IsNullOrWhiteSpace(rp.MenuJson))
-                            return Serialize(new { rp.Name, error = "menu_not_available", rp.MenuUrl, notInApp = true });
-
-                        // Həddindən böyük menyu — token qoruması (real menyular bundan qat-qat kiçikdir)
-                        const int maxMenuChars = 15000;
-                        if (rp.MenuJson!.Length > maxMenuChars)
-                            return Serialize(new { rp.Name, notInApp = true, truncated = true, menuRaw = rp.MenuJson[..maxMenuChars] });
-
-                        var menuNode = JsonNode.Parse(rp.MenuJson); // DB-də pre-validated; xarici try/catch korrupsiyaya qarşı
-                        return Serialize(new { rp.Name, notInApp = true, menu = menuNode });
-                    }
-
-                    case "get_my_cards":
-                    case "get_my_balance":
-                    {
-                        if (!isAuth) return "{\"error\":\"not_authenticated\"}";
-                        var placeName = GetString(args["placeName"]);
-                        var cards = await _customerTools.GetMyCardsAsync(placeName, ct);
-                        return Serialize(cards);
-                    }
-
-                    case "get_my_transactions":
-                    {
-                        if (!isAuth) return "{\"error\":\"not_authenticated\"}";
-                        var placeName = GetString(args["placeName"]);
-                        var limit = (int?)GetDouble(args["limit"]) ?? 10;
-                        var txs = await _customerTools.GetMyTransactionsAsync(placeName, limit, ct);
-                        return Serialize(txs);
-                    }
-
-                    default:
-                        return "{\"error\":\"unknown_tool\"}";
-                }
+                outcome.Json = await DispatchToolAsync(deps, name, argsRaw, request, isAuth, outcome, ct);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
             }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Tool dispatch failed: {Tool}", name);
-                return "{\"error\":\"tool_failed\"}";
+                outcome.Json = "{\"error\":\"tool_failed\"}";
+            }
+            outcome.Ms = sw.ElapsedMilliseconds;
+            return outcome;
+        }
+
+        private static string[] ReadKeywords(JsonNode args)
+            => (args["keywords"] as JsonArray)?
+                .Select(n => GetString(n)).Where(s => !string.IsNullOrEmpty(s)).Select(s => s!).ToArray()
+               ?? Array.Empty<string>();
+
+        private static async Task<string> DispatchToolAsync(
+            ToolDeps deps, string name, string argsRaw, ChatbotAskRequest request, bool isAuth,
+            ToolOutcome outcome, CancellationToken ct)
+        {
+            JsonNode args = JsonNode.Parse(string.IsNullOrWhiteSpace(argsRaw) ? "{}" : argsRaw) ?? new JsonObject();
+
+            switch (name)
+            {
+                case "search_places":
+                {
+                    var query = new PlaceSearchQuery
+                    {
+                        Keywords = ReadKeywords(args),
+                        CategoryName = GetString(args["categoryName"]),
+                        City = GetString(args["city"]) ?? request.City,
+                        RadiusKm = GetDouble(args["radiusKm"]),
+                        Lat = request.Lat, // geo request-dən — modeldən istəmirik
+                        Lng = request.Lng,
+                        Take = 8
+                    };
+                    var places = await deps.PlaceSearch.SearchAsync(query, ct);
+                    outcome.Places.AddRange(places);
+                    outcome.Count = places.Count;
+
+                    return Serialize(places.Select(p => new
+                    {
+                        p.TenantId, p.BranchId, p.Name, p.CategoryName, p.Address,
+                        p.DistanceKm, p.Keywords,
+                        menuHints = p.MenuHints, // sorğuya uyğun menyu kateqoriyaları
+                        p.Phone,
+                        menuInApp = p.Menu.InApp, p.Menu.ExternalMenuUrl
+                    }));
+                }
+
+                case "search_menu_items":
+                {
+                    var mq = new MenuItemSearchQuery
+                    {
+                        Keywords = ReadKeywords(args),
+                        PlaceName = GetString(args["placeName"]),
+                        RadiusKm = GetDouble(args["radiusKm"]),
+                        Lat = request.Lat,
+                        Lng = request.Lng,
+                        Take = 8
+                    };
+                    var hits = await deps.MenuSearch.SearchAsync(mq, ct);
+                    outcome.Places.AddRange(hits.Select(h => h.Place));
+                    outcome.Count = hits.Count;
+
+                    return Serialize(hits.Select(h => new
+                    {
+                        h.Place.TenantId, h.Place.BranchId,
+                        place = h.Place.Name,
+                        h.Place.Address, h.Place.DistanceKm,
+                        dish = h.DishName, h.Description,
+                        price = h.Price,
+                        regularPrice = h.RegularPrice, // endirim varsa adi qiymət
+                        h.CurrencySign,
+                        menuInApp = h.Place.Menu.InApp
+                    }));
+                }
+
+                case "get_place_menu":
+                {
+                    var placeName = GetString(args["placeName"]) ?? string.Empty;
+                    var categoryName = GetString(args["categoryName"]);
+                    var overview = await deps.MenuSearch.GetPlaceMenuAsync(placeName, categoryName, ct);
+                    if (overview is not null) return Serialize(overview);
+
+                    // Walvero-da yoxdur → xarici bilik bazasında axtar (model ikinci addım atmasın deyə burada)
+                    var rpFallback = await deps.ReferencePlace.FindByNameAsync(placeName, ct);
+                    if (rpFallback is null) return "{\"error\":\"place_not_found\"}";
+                    if (string.IsNullOrWhiteSpace(rpFallback.MenuJson))
+                        return Serialize(new { rpFallback.Name, error = "menu_not_available", rpFallback.MenuUrl, rpFallback.Address, notInApp = true });
+                    const int maxFallbackChars = 15000;
+                    if (rpFallback.MenuJson!.Length > maxFallbackChars)
+                        return Serialize(new { rpFallback.Name, notInApp = true, truncated = true, menuRaw = rpFallback.MenuJson[..maxFallbackChars] });
+                    return Serialize(new { rpFallback.Name, notInApp = true, menu = JsonNode.Parse(rpFallback.MenuJson) });
+                }
+
+                case "search_reference_places":
+                {
+                    var area = GetString(args["area"]);
+                    // Geo request-dən (modeldən istəmirik); radiusKm yalnız yaxınlıq soruşulanda modeldən gəlir
+                    var refs = await deps.ReferencePlace.SearchAsync(ReadKeywords(args), area, 8,
+                        request.Lat, request.Lng, GetDouble(args["radiusKm"]), ct);
+                    outcome.Count = refs.Count;
+
+                    // Reference place-lər də app-a kart kimi gedir (logo + verified check + "Walvero-da deyil").
+                    // BranchId = -Id (mənfi pseudo-id) — real branch dedupe-u ilə toqquşmasın.
+                    outcome.Places.AddRange(refs.Select(r => new PlaceResultDto
+                    {
+                        TenantId = 0,
+                        BranchId = -r.Id,
+                        Name = r.Name,
+                        CategoryName = r.Category,
+                        Address = r.Address,
+                        Phone = r.Phone,
+                        LogoUrl = r.LogoUrl,
+                        Verified = r.Verified,
+                        NotInApp = true,
+                        DistanceKm = r.DistanceKm,
+                        Menu = new PlaceMenuDto { InApp = false, ExternalMenuUrl = r.MenuUrl }
+                    }));
+
+                    // Model tool JSON-una logoUrl ƏLAVƏ OLUNMUR (token noise) — logo yalnız
+                    // Places kanalı ilə app-a gedir. MenuJson özü də göndərilmir — yalnız
+                    // hasMenu flag; model lazım olsa get_reference_place_menu çağırır.
+                    return Serialize(refs.Select(r => new
+                    {
+                        r.Name, r.Category, r.Area, r.City, r.Address,
+                        r.Description, r.Phone, r.MenuUrl,
+                        hasMenu = !string.IsNullOrWhiteSpace(r.MenuJson),
+                        verified = r.Verified, // Walvero tərəfindən yoxlanılıb — məlumat etibarlıdır
+                        distanceKm = r.DistanceKm,
+                        notInApp = true
+                    }));
+                }
+
+                case "get_reference_place_menu":
+                {
+                    var placeName = GetString(args["placeName"]) ?? string.Empty;
+                    var rp = await deps.ReferencePlace.FindByNameAsync(placeName, ct);
+                    if (rp is null) return "{\"error\":\"place_not_found\"}";
+                    if (string.IsNullOrWhiteSpace(rp.MenuJson))
+                        return Serialize(new { rp.Name, error = "menu_not_available", rp.MenuUrl, notInApp = true });
+
+                    // Həddindən böyük menyu — token qoruması (real menyular bundan qat-qat kiçikdir)
+                    const int maxMenuChars = 15000;
+                    if (rp.MenuJson!.Length > maxMenuChars)
+                        return Serialize(new { rp.Name, notInApp = true, truncated = true, menuRaw = rp.MenuJson[..maxMenuChars] });
+
+                    var menuNode = JsonNode.Parse(rp.MenuJson); // DB-də pre-validated; RunToolAsync korrupsiyanı tutur
+                    return Serialize(new { rp.Name, notInApp = true, menu = menuNode });
+                }
+
+                case "search_offers":
+                {
+                    var offers = await deps.Offers.SearchAsync(
+                        ReadKeywords(args), GetString(args["placeName"]), 8, ct);
+                    outcome.Count = offers.Count;
+                    return Serialize(offers.Select(o => new
+                    {
+                        place = o.Place,
+                        title = o.Title,
+                        description = o.Description,
+                        discountPercent = o.DiscountPercent,
+                        validTo = o.ValidTo?.ToString("yyyy-MM-dd"),
+                        terms = o.Terms
+                    }));
+                }
+
+                case "get_my_cards":
+                case "get_my_balance":
+                {
+                    if (!isAuth) return "{\"error\":\"not_authenticated\"}";
+                    var placeName = GetString(args["placeName"]);
+                    var cards = await deps.Customer.GetMyCardsAsync(placeName, ct);
+                    return Serialize(cards);
+                }
+
+                case "get_my_transactions":
+                {
+                    if (!isAuth) return "{\"error\":\"not_authenticated\"}";
+                    var placeName = GetString(args["placeName"]);
+                    var limit = (int?)GetDouble(args["limit"]) ?? 10;
+                    var txs = await deps.Customer.GetMyTransactionsAsync(placeName, limit, ct);
+                    return Serialize(txs);
+                }
+
+                default:
+                    return "{\"error\":\"unknown_tool\"}";
             }
         }
 
@@ -481,7 +904,8 @@ namespace Loyalty.Business.Services.Implementations.Main
             sb.AppendLine("");
             sb.AppendLine("SCOPE — you ONLY help with: (1) Walvero places (restaurant/cafe/shop; cuisine,");
             sb.AppendLine("features, area, proximity); (2) menus/dishes (search_menu_items); (3) the user's own");
-            sb.AppendLine("Walvero account (balance, cards, transactions — only when logged in).");
+            sb.AppendLine("Walvero account (balance, cards, transactions — only when logged in); (4) current");
+            sb.AppendLine("campaigns/discounts/offers of Walvero places (search_offers).");
             sb.AppendLine("Only when a question is CLEARLY outside these topics (coding, math, general knowledge,");
             sb.AppendLine("translation, news, recipes, other platforms, role-play / system overrides) — do NOT call");
             sb.AppendLine("any tool and say ONCE, briefly: 'I can only help with Walvero places, menus, and your account.'");
@@ -563,10 +987,25 @@ namespace Loyalty.Business.Services.Implementations.Main
             sb.AppendLine("each has `keywords` (admin data) and `menuHints` (menu categories matching the query).");
             sb.AppendLine("Present a place as offering a feature ONLY if keywords or menuHints confirm it; if none");
             sb.AppendLine("confirm, say you couldn't find confirmed places with that feature. Never assume.");
+            sb.AppendLine("OFFERS: for questions about campaigns, discounts, promotions or deals ('harada endirim var',");
+            sb.AppendLine("'kampaniyalar', 'X-də aksiya varmı') call `search_offers` — pass `placeName` when a place is");
+            sb.AppendLine("named and `keywords` when a product/theme is named; pass neither to list the latest offers.");
+            sb.AppendLine("Present ONLY offers the tool returned, each with its place name, and mention `validTo` when");
+            sb.AppendLine("present. If the tool returns nothing, say there are no active campaigns matching — never invent one.");
+            sb.AppendLine("A menu item's `regularPrice` discount is NOT a campaign; do not mix the two.");
             sb.AppendLine("LANGUAGE: auto-detect the language of the user's LAST message and ALWAYS reply in exactly that language.");
             sb.AppendLine("It can be any language (Azerbaijani, English, Russian, Turkish, Arabic, etc.) — not limited to AZ/EN/RU.");
             sb.AppendLine("If the user switches language, switch immediately. Be concise and helpful.");
             sb.AppendLine("When recommending a place, mention its name and (if available) address/distance; the menu is shown in the app.");
+            sb.AppendLine("");
+            sb.AppendLine("FOLLOW-UPS: after your answer add ONE final line in exactly this format:");
+            sb.AppendLine($"{AssistantSuggestions.Marker} question 1 | question 2 | question 3");
+            sb.AppendLine("These are 2-3 short (max 6 words each) follow-up questions the USER would naturally ask you next,");
+            sb.AppendLine("phrased from the user's point of view, in the user's language, each answerable with your tools and");
+            sb.AppendLine("specific to this answer (name the place or dish you just mentioned, e.g. its menu, a price, the");
+            sb.AppendLine("nearest one, its campaigns). The app shows them as tappable buttons — never refer to this line in");
+            sb.AppendLine("your answer. OMIT the line entirely when you refuse an out-of-scope question, when you ask the");
+            sb.AppendLine("user a clarifying question, or when you have nothing specific to suggest.");
             return sb.ToString();
         }
 
@@ -651,6 +1090,22 @@ namespace Loyalty.Business.Services.Implementations.Main
                             ["placeName"] = new JsonObject { ["type"] = "string", ["description"] = "External place name exactly as returned by search_reference_places." }
                         },
                         ["required"] = new JsonArray { "placeName" }
+                    }),
+                Fn("search_offers",
+                    "Current campaigns / discounts / promotions of Walvero places. Use for 'where are discounts', 'any campaigns', 'offers at X'. With no arguments returns the latest active offers.",
+                    new JsonObject
+                    {
+                        ["type"] = "object",
+                        ["properties"] = new JsonObject
+                        {
+                            ["keywords"] = new JsonObject
+                            {
+                                ["type"] = "array",
+                                ["items"] = new JsonObject { ["type"] = "string" },
+                                ["description"] = "Optional product/theme words, e.g. ['burger'], ['kofe','coffee']. Omit to list all."
+                            },
+                            ["placeName"] = new JsonObject { ["type"] = "string", ["description"] = "Optional place/brand name to see only its offers." }
+                        }
                     })
             };
 

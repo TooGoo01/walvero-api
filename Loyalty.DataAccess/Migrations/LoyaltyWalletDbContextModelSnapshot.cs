@@ -22,6 +22,105 @@ namespace Loyalty.DataAccess.Migrations
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
 
+            modelBuilder.Entity("Loyalty.DataAccess.Entities.Main.AiChatLog", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("AskedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("CompletionTokens")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Deployment")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<int>("DurationMs")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("EditDate")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("EditUserId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Error")
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.Property<short?>("Feedback")
+                        .HasColumnType("smallint");
+
+                    b.Property<DateTime?>("FeedbackAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<bool>("HasGeo")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("IsAuth")
+                        .HasColumnType("bit");
+
+                    b.Property<int>("Iterations")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("NoResult")
+                        .HasColumnType("bit");
+
+                    b.Property<int>("PlacesCount")
+                        .HasColumnType("int");
+
+                    b.Property<int>("PromptTokens")
+                        .HasColumnType("int");
+
+                    b.Property<Guid>("PublicId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Question")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<DateTime>("RegDate")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("RegUserId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Reply")
+                        .HasMaxLength(4000)
+                        .HasColumnType("nvarchar(4000)");
+
+                    b.Property<bool>("Streamed")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("ToolNames")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<string>("ToolsJson")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<int?>("UserId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AskedAt");
+
+                    b.HasIndex("PublicId")
+                        .IsUnique();
+
+                    b.ToTable("AiChatLogs");
+                });
+
             modelBuilder.Entity("Loyalty.DataAccess.Entities.Main.AiReferencePlace", b =>
                 {
                     b.Property<int>("Id")
@@ -364,6 +463,9 @@ namespace Loyalty.DataAccess.Migrations
 
                     b.Property<string>("DefaultMenuView")
                         .HasColumnType("nvarchar(max)");
+
+                    b.Property<bool>("DisableWelcomeBonus")
+                        .HasColumnType("bit");
 
                     b.Property<DateTime?>("EditDate")
                         .HasColumnType("datetime2");
@@ -739,6 +841,9 @@ namespace Loyalty.DataAccess.Migrations
 
                     b.Property<int?>("SilverThreshold")
                         .HasColumnType("int");
+
+                    b.Property<bool>("StampsWithCashback")
+                        .HasColumnType("bit");
 
                     b.Property<string>("StepLabel")
                         .IsRequired()
@@ -2596,6 +2701,51 @@ namespace Loyalty.DataAccess.Migrations
                     b.ToTable("PosCustomerMappings", (string)null);
                 });
 
+            modelBuilder.Entity("Loyalty.DataAccess.Entities.Main.PosEarnBlockRule", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime?>("EditDate")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("EditUserId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("ExternalId")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("bit");
+
+                    b.Property<byte>("Kind")
+                        .HasColumnType("tinyint");
+
+                    b.Property<string>("Name")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<DateTime>("RegDate")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("RegUserId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("TenantIntegrationId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TenantIntegrationId", "Kind", "ExternalId");
+
+                    b.ToTable("PosEarnBlockRules", (string)null);
+                });
+
             modelBuilder.Entity("Loyalty.DataAccess.Entities.Main.PosEarnExclusion", b =>
                 {
                     b.Property<int>("Id")
@@ -2805,6 +2955,55 @@ namespace Loyalty.DataAccess.Migrations
                     b.ToTable("PosObservedDiscounts", (string)null);
                 });
 
+            modelBuilder.Entity("Loyalty.DataAccess.Entities.Main.PosObservedPaymentType", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime?>("EditDate")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("EditUserId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("FirstSeenAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime>("LastSeenAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Name")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<string>("PaymentTypeId")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<DateTime>("RegDate")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("RegUserId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("TenantIntegrationId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TenantIntegrationId", "PaymentTypeId")
+                        .IsUnique();
+
+                    b.ToTable("PosObservedPaymentTypes", (string)null);
+                });
+
             modelBuilder.Entity("Loyalty.DataAccess.Entities.Main.PosObservedProduct", b =>
                 {
                     b.Property<int>("Id")
@@ -2886,6 +3085,9 @@ namespace Loyalty.DataAccess.Migrations
                         .HasColumnType("int");
 
                     b.Property<int>("DiscountRedeemUnits")
+                        .HasColumnType("int");
+
+                    b.Property<int>("EarnedSteps")
                         .HasColumnType("int");
 
                     b.Property<decimal>("EarnedValue")
@@ -4861,6 +5063,9 @@ namespace Loyalty.DataAccess.Migrations
                     b.Property<int>("Type")
                         .HasColumnType("int");
 
+                    b.Property<byte>("Unit")
+                        .HasColumnType("tinyint");
+
                     b.HasKey("Id");
 
                     b.HasIndex("BranchId")
@@ -5987,6 +6192,17 @@ namespace Loyalty.DataAccess.Migrations
                     b.Navigation("TenantIntegrationVenue");
                 });
 
+            modelBuilder.Entity("Loyalty.DataAccess.Entities.Main.PosEarnBlockRule", b =>
+                {
+                    b.HasOne("Loyalty.DataAccess.Entities.Main.TenantIntegration", "TenantIntegration")
+                        .WithMany()
+                        .HasForeignKey("TenantIntegrationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("TenantIntegration");
+                });
+
             modelBuilder.Entity("Loyalty.DataAccess.Entities.Main.PosEarnExclusion", b =>
                 {
                     b.HasOne("Loyalty.DataAccess.Entities.Main.TenantIntegration", "TenantIntegration")
@@ -6021,6 +6237,17 @@ namespace Loyalty.DataAccess.Migrations
                 });
 
             modelBuilder.Entity("Loyalty.DataAccess.Entities.Main.PosObservedDiscount", b =>
+                {
+                    b.HasOne("Loyalty.DataAccess.Entities.Main.TenantIntegration", "TenantIntegration")
+                        .WithMany()
+                        .HasForeignKey("TenantIntegrationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("TenantIntegration");
+                });
+
+            modelBuilder.Entity("Loyalty.DataAccess.Entities.Main.PosObservedPaymentType", b =>
                 {
                     b.HasOne("Loyalty.DataAccess.Entities.Main.TenantIntegration", "TenantIntegration")
                         .WithMany()

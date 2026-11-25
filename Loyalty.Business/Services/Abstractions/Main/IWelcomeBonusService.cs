@@ -19,6 +19,12 @@ namespace Loyalty.Business.Services.Abstractions.Main
             LoyaltyCard card, LoyaltyProgram program, CardTemplateType templateType, int totalSteps,
             decimal? orderAmount, decimal regularEarnPoints, int? branchId, string? orderRef, CancellationToken ct = default);
 
+        /// <summary>
+        /// Bu sifarişdə ilk sifariş bonusu veriləcəkmi (yan təsirsiz yoxlama; TryGrantFirstPurchaseAsync ilə eyni şərtlər).
+        /// "Cashback + Möhür" kartı bundan asılı olaraq ilk sifarişdə möhür yazmır.
+        /// </summary>
+        Task<bool> IsFirstPurchasePendingAsync(LoyaltyCard card, LoyaltyProgram program, int? branchId, CancellationToken ct = default);
+
         Task<decimal> TryGrantSignupGiftAsync(
             LoyaltyCard card, LoyaltyProgram program, CardTemplateType templateType, int totalSteps,
             CancellationToken ct = default);

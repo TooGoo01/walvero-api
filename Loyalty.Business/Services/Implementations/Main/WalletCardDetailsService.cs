@@ -307,6 +307,17 @@ namespace Loyalty.Business.Services.Implementations.Main
 
             }
 
+            // "Cashback + Möhür": möhür balansla yanaşı, ayrı sahələrdə
+            string? stampProgressText = null;
+            string? stampFreeRewardText = null;
+            if (!suspended && cardTemplate?.HasSeparateStamps == true)
+            {
+                int stampTotal = Math.Max(1, cardTemplate.TotalSteps);
+                stampProgressText = $"{Math.Clamp(card.CurrentSteps, 0, stampTotal)}/{stampTotal}";
+                stampFreeRewardText = $"{card.CompletedCycles} {cardTemplate.FreeRewardLabel ?? "Pulsuz içki"}";
+            }
+            var cardDesign = Dtos.Post.Main.CardDesignSettings.Parse(cardTemplate?.DesignJson);
+
             return new WalletCardPrivateDto
             {
                 CustomerFullName = suspended
@@ -318,7 +329,13 @@ namespace Loyalty.Business.Services.Implementations.Main
 
                 // ProgressBased card fields
                 progressText = progressText,
-                freeRewardText = freeRewardText
+                freeRewardText = freeRewardText,
+                stampProgressText = stampProgressText,
+                stampFreeRewardText = stampFreeRewardText,
+                balanceMultiplier = cardDesign.EffectiveBalanceMultiplier,
+                balanceUnit = !string.IsNullOrWhiteSpace(cardDesign.BalanceUnit)
+                    ? cardDesign.BalanceUnit!.Trim()
+                    : (string.IsNullOrWhiteSpace(cardTemplate?.Currency) ? "AZN" : cardTemplate!.Currency)
             };
         }
 

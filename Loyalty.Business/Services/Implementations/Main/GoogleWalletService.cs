@@ -365,6 +365,13 @@ public sealed class GoogleWalletService : IGoogleWalletService
                 if (!IsHttps(bannerUrl) && IsHttps(tpl.GoogleLogoUrl)) bannerUrl = tpl.GoogleLogoUrl;
             }
 
+            // "Cashback + Möhür": möhür ikonları yüklənibsə banner cari addım ikonudur (möhür irəliləyişi kartın üzündə görünsün)
+            if (tpl.SeparateStamps)
+            {
+                var stampIcon = PickProgressIconBySteps(tpl.IconUrls, currentSteps, tpl.TotalSteps);
+                if (IsHttps(stampIcon)) bannerUrl = stampIcon;
+            }
+
             var extras = await LoadExtrasAsync(loyaltyCardId, tpl, fields, lifetimePointsOverride, pointsExpiryOverride, discountOverride, ct);
             var values = CardFieldCatalog.BuildValues(tpl, accountName ?? $"Card #{loyaltyCardId}", barcode,
                 currentPoints, currentSteps, completedCycles, extras.Lifetime, extras.ExpiryText, CardPlatform.Google, extras.Discount);
@@ -413,7 +420,7 @@ public sealed class GoogleWalletService : IGoogleWalletService
                 // Only set LoyaltyPoints for non-ProgressBased
                 LoyaltyPoints = isProgressBased ? null : new LoyaltyPoints
                 {
-                    Balance = new LoyaltyPointsBalance { Int__ = (int)Math.Round(currentPoints) },
+                    Balance = new LoyaltyPointsBalance { Int__ = (int)Math.Round(CardFieldCatalog.DisplayAmount(currentPoints, tpl)) },
                     Label = CardFieldCatalog.EffectiveUnit(tpl)
                 },
                 SecondaryLoyaltyPoints = secondaryLoyaltyPoints,
@@ -679,6 +686,13 @@ public sealed class GoogleWalletService : IGoogleWalletService
                 if (!IsHttps(bannerUrl) && IsHttps(tpl.GoogleLogoUrl)) bannerUrl = tpl.GoogleLogoUrl;
             }
 
+            // "Cashback + Möhür": möhür ikonları yüklənibsə banner cari addım ikonudur (möhür irəliləyişi kartın üzündə görünsün)
+            if (tpl.SeparateStamps)
+            {
+                var stampIcon = PickProgressIconBySteps(tpl.IconUrls, currentSteps, tpl.TotalSteps);
+                if (IsHttps(stampIcon)) bannerUrl = stampIcon;
+            }
+
             // Sahə modulları: görünən → upsert (ad dəyişən müştəri də yenilənir), gizli → silinir
             var extras = await LoadExtrasAsync(loyaltyCardId, tpl, fields, null, null, null, ct);
             var values = CardFieldCatalog.BuildValues(tpl, accountName, existing.Barcode?.Value ?? loyaltyCardId.ToString(),
@@ -734,7 +748,7 @@ public sealed class GoogleWalletService : IGoogleWalletService
                 // FIX: Label must be "Points" to match class definition, otherwise Google API silently ignores PATCH
                 LoyaltyPoints = isProgressBased ? null : new LoyaltyPoints
                 {
-                    Balance = new LoyaltyPointsBalance { Int__ = (int)Math.Round(nextPoints) },
+                    Balance = new LoyaltyPointsBalance { Int__ = (int)Math.Round(CardFieldCatalog.DisplayAmount(nextPoints, tpl)) },
                     Label = CardFieldCatalog.EffectiveUnit(tpl)
                 },
                 SecondaryLoyaltyPoints = secondaryLoyaltyPoints,
@@ -810,7 +824,7 @@ public sealed class GoogleWalletService : IGoogleWalletService
 
             // Balans dəyişmə bildirişi (tenant ayarı) — Apple changeMessage-in Google qarşılığı. Best-effort.
             if (tpl.Design?.NotifyOnBalanceChange == true && !isProgressBased
-                && existingBalance.HasValue && existingBalance.Value != (int)Math.Round(nextPoints)
+                && existingBalance.HasValue && existingBalance.Value != (int)Math.Round(CardFieldCatalog.DisplayAmount(nextPoints, tpl))
                 && values.TryGetValue(CardFieldCatalog.Balance, out var balanceValue)
                 && !await IsSuspendedAsync(tpl.TenantId, ct))
             {
@@ -1142,7 +1156,7 @@ public sealed class GoogleWalletService : IGoogleWalletService
             return new ServiceResult(false, $"Google preview obyekt xətası: {objRes.Message}");
 
         var label = CardFieldCatalog.EffectiveUnit(tpl);
-        var url = BuildSaveLink(objectId, previewClassId, "preview", accountName, (int)Math.Round(points), label);
+        var url = BuildSaveLink(objectId, previewClassId, "preview", accountName, (int)Math.Round(CardFieldCatalog.DisplayAmount(points, tpl)), label);
         _log?.LogInformation("[GW-PREVIEW] ok. ClassId={ClassId} ObjectId={ObjectId} {Msg}", previewClassId, objectId, classMsg);
         return new ServiceResult(true, new { url, classId = previewClassId, objectId, classStatus = classMsg }, classMsg);
     }
@@ -1340,7 +1354,7 @@ public sealed class GoogleWalletService : IGoogleWalletService
     {
         var (fields, banner, _, legacy) = LayoutFor(tpl, designLayout);
         // Sahələr toxunulmayıbsa → bugünkü sətirlər (prod class-larla eyni); dəyişilibsə → törəmə qayda
-        var rows = legacy ? CardFieldCatalog.LegacyGoogleRows(tpl.TemplateType) : CardFieldCatalog.GoogleRows(fields, banner, out _);
+        var rows = legacy ? CardFieldCatalog.LegacyGoogleRows(tpl.TemplateType, tpl.SeparateStamps) : CardFieldCatalog.GoogleRows(fields, banner, out _);
 
         string PathOf(string id) => id == CardFieldCatalog.GoogleImageRow
             ? "object.imageModulesData[0].mainImage"
@@ -1398,10 +1412,10 @@ public sealed class GoogleWalletService : IGoogleWalletService
     {
         var d = tpl.Design ?? new CardDesignSettings();
         if (!designLayout)
-            return (CardFieldCatalog.DefaultFields(tpl.TemplateType), GoogleBannerPosition.Top, BarcodeType.Code128, true);
+            return (CardFieldCatalog.DefaultFields(tpl.TemplateType, tpl.SeparateStamps), GoogleBannerPosition.Top, BarcodeType.Code128, true);
         if (CardFieldCatalog.IsLegacyGoogleLayout(d))
-            return (CardFieldCatalog.DefaultFields(tpl.TemplateType), GoogleBannerPosition.Top, d.EffectiveBarcode, true);
-        return (d.EffectiveFields(tpl.TemplateType), d.EffectiveGoogleBanner(tpl.TemplateType), d.EffectiveBarcode, false);
+            return (CardFieldCatalog.DefaultFields(tpl.TemplateType, tpl.SeparateStamps), GoogleBannerPosition.Top, d.EffectiveBarcode, true);
+        return (d.EffectiveFields(tpl.TemplateType, tpl.SeparateStamps), d.EffectiveGoogleBanner(tpl.TemplateType), d.EffectiveBarcode, false);
     }
 
     /// <summary>Sahə modulları: görünən sahə → upsert (id kataloqdan), gizli/boş → silinir, legacy id-lər silinir.</summary>

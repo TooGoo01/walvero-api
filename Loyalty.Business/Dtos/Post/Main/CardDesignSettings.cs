@@ -60,6 +60,11 @@ namespace Loyalty.Business.Dtos.Post.Main
         public string? BalanceUnit { get; set; }
         /// <summary>Balans rəqəm formatı; null = Auto (pul valyutası deyilsə tam ədəd).</summary>
         public BalanceFormat? BalanceFormat { get; set; }
+        /// <summary>
+        /// Balans göstəriş əmsalı: saxlanan balans (məs. AZN) kartda bu ədədə vurulub göstərilir (1000 → 0.15 ₼ = 150 xal).
+        /// Yalnız görüntüdür — hesablama, kassa cüzdanı və xərcləmə saxlanan dəyərlə işləyir. null = 1.
+        /// </summary>
+        public decimal? BalanceMultiplier { get; set; }
         /// <summary>Balans dəyişəndə bildiriş (Apple changeMessage, Google TEXT_AND_NOTIFY). null/false = söndürülü.</summary>
         public bool? BalanceNotify { get; set; }
         /// <summary>Bildiriş mətni; "%@" = yeni dəyər. Boş → DefaultBalanceChangeText.</summary>
@@ -71,8 +76,8 @@ namespace Loyalty.Business.Dtos.Post.Main
             => GoogleBanner ?? (type == DataAccess.Enums.CardTemplateType.ProgressBased ? Helpers.GoogleBannerPosition.Bottom : Helpers.GoogleBannerPosition.Top);
 
         /// <summary>Effektiv sahə siyahısı (default + saxlanmış, limitlər tətbiq olunmuş).</summary>
-        public List<Helpers.CardFieldSetting> EffectiveFields(DataAccess.Enums.CardTemplateType type)
-            => Helpers.CardFieldCatalog.Effective(Fields, type, out _);
+        public List<Helpers.CardFieldSetting> EffectiveFields(DataAccess.Enums.CardTemplateType type, bool separateStamps = false)
+            => Helpers.CardFieldCatalog.Effective(Fields, type, out _, separateStamps);
 
         // ---- Defaults (bugünkü hardcoded dəyərlər) ----
         public const string DefaultDescription = "Loyalty Card";
@@ -100,6 +105,7 @@ namespace Loyalty.Business.Dtos.Post.Main
         [JsonIgnore] public string EffectiveWebsiteUrl => Or(WebsiteUrl, DefaultWebsiteUrl);
         [JsonIgnore] public string EffectiveWebsiteLabel => Or(WebsiteLabel, DefaultWebsiteLabel);
         [JsonIgnore] public bool NotifyOnBalanceChange => BalanceNotify == true;
+        [JsonIgnore] public decimal EffectiveBalanceMultiplier => BalanceMultiplier is > 0m ? BalanceMultiplier.Value : 1m;
         /// <summary>"%@" yoxdursa sona əlavə olunur (Apple changeMessage dəyəri yalnız placeholder ilə göstərir).</summary>
         [JsonIgnore] public string EffectiveBalanceChangeText
         {
@@ -153,8 +159,10 @@ namespace Loyalty.Business.Dtos.Post.Main
         }
 
         /// <summary>Balans vahidi/formatı/bildirişi (null = toxunma; vahid/mətn "" = default; format 0 = Auto).</summary>
-        public void ApplyBalance(string? unit, int? format, bool? notify, string? changeText)
+        public void ApplyBalance(string? unit, int? format, bool? notify, string? changeText, decimal? multiplier = null)
         {
+            // Əmsal: null = toxunma; 0 və ya 1 = əmsalsız
+            if (multiplier.HasValue) BalanceMultiplier = multiplier.Value is <= 0m or 1m ? null : multiplier.Value;
             BalanceUnit = Merge(BalanceUnit, unit);
             if (format.HasValue) BalanceFormat = format.Value == 0 ? null : (Main.BalanceFormat)format.Value;
             if (notify.HasValue) BalanceNotify = notify.Value ? true : null;

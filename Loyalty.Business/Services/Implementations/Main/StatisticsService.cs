@@ -61,11 +61,12 @@ namespace Loyalty.Business.Services.Implementations.Main
                     {
                         Date = g.Key,
                         Count = g.Count(),
+                        // "Cashback + Möhür" kartının möhür sətirləri (Unit = Stamps) pul cəmlərinə qarışmır
                         Earned = g.Sum(t =>
-                            t.Type == TransactionType.Earned || t.Type == TransactionType.Bonus
+                            (t.Type == TransactionType.Earned || t.Type == TransactionType.Bonus) && t.Unit != TransactionUnit.Stamps
                                 ? Math.Abs(t.Points) : 0),
                         Spent = g.Sum(t =>
-                            t.Type == TransactionType.Redeemed ? Math.Abs(t.Points) : 0),
+                            t.Type == TransactionType.Redeemed && t.Unit != TransactionUnit.Stamps ? Math.Abs(t.Points) : 0),
                     })
                     .OrderBy(x => x.Date)
                     .ToListAsync();
@@ -190,7 +191,7 @@ namespace Loyalty.Business.Services.Implementations.Main
                     BranchId = g.Key,
                     Count = g.Count(),
                     Earned = g.Sum(t =>
-                        t.Type == TransactionType.Earned || t.Type == TransactionType.Bonus
+                        (t.Type == TransactionType.Earned || t.Type == TransactionType.Bonus) && t.Unit != TransactionUnit.Stamps
                             ? Math.Abs(t.Points) : 0),
                 })
                 .OrderByDescending(x => x.Earned)

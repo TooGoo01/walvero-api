@@ -20,6 +20,8 @@ namespace Loyalty.DataAccess.Entities.Main
         public string? OrderNumber { get; set; }
         public decimal TotalSum { get; set; }
         public decimal EarnedValue { get; set; }
+        /// <summary>"Cashback + Möhür" kartında bu sifarişdən yazılan möhür (EarnedValue yalnız pul hissəsidir).</summary>
+        public int EarnedSteps { get; set; }
         public decimal WalletRedeem { get; set; }
         public int DiscountRedeemUnits { get; set; }
         public decimal WelcomeBonus { get; set; }

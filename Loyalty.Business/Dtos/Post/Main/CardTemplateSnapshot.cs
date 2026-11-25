@@ -60,6 +60,11 @@ namespace Loyalty.Business.Dtos.Post.Main
         public bool PayMentType { get; set; } = false;
         /// <summary>Hədiyyə template xal rejimində (TemplateType artıq PointsBased kimi gəlir).</summary>
         public bool RewardAsPoints { get; set; } = false;
+        /// <summary>
+        /// "Cashback + Möhür": kartda pul balansı (CurrentPoints) ilə yanaşı ayrıca möhür sayğacı var
+        /// (CurrentSteps / CompletedCycles; TotalSteps, FreeRewardLabel, RewardDescription onlara aiddir).
+        /// </summary>
+        public bool SeparateStamps { get; set; } = false;
         
         // ---- Currency ----
         public string Currency { get; set; } = "AZN";

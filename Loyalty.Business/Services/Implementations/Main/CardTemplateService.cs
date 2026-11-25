@@ -111,6 +111,8 @@ namespace Loyalty.Business.Services.Implementations.Main
             entity.TemplateType = dto.TemplateType;
             entity.TotalSteps = Math.Max(1, dto.TotalSteps);
             entity.RewardAsPoints = dto.TemplateType == CardTemplateType.ProgressBased && dto.RewardAsPoints;
+            // "Cashback + Möhür": xal/cashback kartı əlavə olaraq möhür yığır (möhür kartında mənasızdır)
+            entity.StampsWithCashback = dto.TemplateType != CardTemplateType.ProgressBased && dto.StampsWithCashback;
             entity.StepLabel = dto.StepLabel?.Trim() ?? "Step";
             entity.RewardDescription = dto.RewardDescription?.Trim() ?? "";
             entity.FreeRewardLabel = dto.FreeRewardLabel?.Trim();  // nullable, default "Pulsuz içki" istifadəçi tərəfində
@@ -243,7 +245,7 @@ namespace Loyalty.Business.Services.Implementations.Main
                 dto.AboutTitle, dto.AboutText, dto.WebsiteUrl, dto.WebsiteLabel);
             if (dto.BalanceFormat is < 0 or > 2)
                 return new ServiceResult(false, "Balans formatı yanlışdır.");
-            design.ApplyBalance(dto.BalanceUnit, dto.BalanceFormat, dto.BalanceNotify, dto.BalanceChangeText);
+            design.ApplyBalance(dto.BalanceUnit, dto.BalanceFormat, dto.BalanceNotify, dto.BalanceChangeText, dto.BalanceMultiplier);
 
             // Faza 2: sahə yuvaları / barkod / Google banner (LayoutJson)
             var layoutWarnings = new List<string>();
@@ -252,8 +254,8 @@ namespace Loyalty.Business.Services.Implementations.Main
                 var layout = CardLayoutUpdateDto.Parse(dto.LayoutJson, out var layoutError);
                 if (layout == null) return new ServiceResult(false, layoutError ?? "LayoutJson yanlışdır.");
                 design.ApplyLayout(layout);
-                CardFieldCatalog.Effective(design.Fields, entity.EffectiveType, out layoutWarnings);
-                CardFieldCatalog.GoogleRows(design.EffectiveFields(entity.EffectiveType), design.EffectiveGoogleBanner(entity.EffectiveType), out var rowWarnings);
+                CardFieldCatalog.Effective(design.Fields, entity.EffectiveType, out layoutWarnings, entity.HasSeparateStamps);
+                CardFieldCatalog.GoogleRows(design.EffectiveFields(entity.EffectiveType, entity.HasSeparateStamps), design.EffectiveGoogleBanner(entity.EffectiveType), out var rowWarnings);
                 layoutWarnings.AddRange(rowWarnings);
             }
             entity.DesignJson = design.ToJson();
@@ -445,6 +447,7 @@ namespace Loyalty.Business.Services.Implementations.Main
                 }).ToList() ?? new List<IconDto>(),
                 TotalSteps = e.TotalSteps,
                 RewardAsPoints = e.RewardAsPoints,
+                StampsWithCashback = e.StampsWithCashback,
                 StepLabel = e.StepLabel,
                 RewardDescription = e.RewardDescription,
                 BronzeIconUrl = e.BronzeIconUrl,

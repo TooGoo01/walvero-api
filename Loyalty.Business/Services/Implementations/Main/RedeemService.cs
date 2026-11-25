@@ -1533,7 +1533,9 @@ namespace Loyalty.Business.Services.Implementations.Main
                 int pointsToDeduct = spendCount * totalSteps;
 
                 dbCard.CompletedCycles = before - spendCount;
-                dbCard.CurrentPoints = Math.Max(0, beforePoints - pointsToDeduct);
+                // "Cashback + Möhür" kartında CurrentPoints pul balansıdır — hədiyyə yalnız möhür dövrünü silir
+                if (!snapshot.SeparateStamps)
+                    dbCard.CurrentPoints = Math.Max(0, beforePoints - pointsToDeduct);
                 // CurrentSteps dəyişmir - reward xərcləmə stamp proqresini təsir etmir
                 dbCard.EditDate = DateTime.UtcNow;
 
@@ -1574,9 +1576,11 @@ namespace Loyalty.Business.Services.Implementations.Main
                     Type = TransactionType.Redeemed,
                     OrderId = idemKey,
                     ReferenceNumber = dbCard.BarcodeValue,
-                    Points = spendCount,
+                    // Hibrid kartda sətir möhür vahidindədir (geri qaytarma möhür sayğacını bərpa edə bilsin)
+                    Points = snapshot.SeparateStamps ? pointsToDeduct : spendCount,
+                    Unit = snapshot.SeparateStamps ? TransactionUnit.Stamps : TransactionUnit.Default,
                     Amount = request.OriginalAmount,
-                    BalanceAfter = dbCard.CompletedCycles,
+                    BalanceAfter = snapshot.SeparateStamps ? Helpers.StampMath.Total(dbCard, totalSteps) : dbCard.CompletedCycles,
                     BranchId = branchId,
                     ReceiptImageUrl = receiptUrl,
                     OcrExtractedAmount = ocrAmount,

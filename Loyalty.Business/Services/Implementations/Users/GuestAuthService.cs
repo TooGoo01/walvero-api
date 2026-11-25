@@ -462,7 +462,21 @@ namespace Loyalty.Business.Services.Implementations.Users
                     return new ServiceResult(false, AppMessages.Get("NotAuthenticated"));
                 }
 
-                if (!refreshToken.IsActive)
+                // Token rotasiya ilə əvəz olunubsa, varisini tap: client yeni tokeni heç işlətməyibsə
+                // cavab ona çatmayıb (timeout, restart, paralel refresh) — bax RefreshTokenRules.
+                RefreshToken? successor = null;
+                if (RefreshTokenRules.NeedsSuccessor(refreshToken))
+                {
+                    successor = await _dbContext.RefreshTokens
+                        .Where(rt => rt.ApplicationUserId == refreshToken.ApplicationUserId
+                                     && rt.ReplacedByToken == refreshToken.Token
+                                     && rt.RevokedAt == null)
+                        .OrderByDescending(rt => rt.Id)
+                        .FirstOrDefaultAsync();
+                }
+
+                var decision = RefreshTokenRules.Decide(refreshToken, successor, DateTime.UtcNow);
+                if (decision == RefreshDecision.Reject)
                 {
                     return new ServiceResult(false, refreshToken.IsRevoked ? "Refresh token has been revoked." : "Refresh token has expired.");
                 }
@@ -473,20 +487,32 @@ namespace Loyalty.Business.Services.Implementations.Users
                     return new ServiceResult(false, AppMessages.Get("UserNotFound"));
                 }
 
-                // Revoke old refresh token
-                refreshToken.RevokedAt = DateTime.UtcNow;
-                refreshToken.ReasonRevoked = "Replaced by new token";
-                refreshToken.RevokedByIp = _httpContextAccessor.HttpContext?.Connection?.RemoteIpAddress?.ToString();
-                _dbContext.RefreshTokens.Update(refreshToken);
-
                 // Generate new tokens
                 var claims = await BuildClaimsAsync(user);
                 var newToken = _tokenHelper.CreateToken(user, claims);
 
-                // Save new refresh token
-                await SaveRefreshTokenAsync(user.Id, newToken.RefreshToken!, newToken.RefreshTokenExpiration!.Value, refreshToken.Token);
+                if (decision == RefreshDecision.ReuseSuccessor)
+                {
+                    // Yeni access token + EYNİ varis refresh token; DB-də heç nə dəyişmir.
+                    newToken.RefreshToken = successor!.Token;
+                    newToken.RefreshTokenExpiration = successor.ExpiresAt;
+                    _logger.LogInformation(
+                        "Refresh token reissued for UserId {UserId}: client never used the successor (lost rotation response).",
+                        user.Id);
+                }
+                else
+                {
+                    // Revoke old refresh token
+                    refreshToken.RevokedAt = DateTime.UtcNow;
+                    refreshToken.ReasonRevoked = RefreshTokenRules.ReplacedReason;
+                    refreshToken.RevokedByIp = _httpContextAccessor.HttpContext?.Connection?.RemoteIpAddress?.ToString();
+                    _dbContext.RefreshTokens.Update(refreshToken);
 
-                await _dbContext.SaveChangesAsync();
+                    // Save new refresh token
+                    await SaveRefreshTokenAsync(user.Id, newToken.RefreshToken!, newToken.RefreshTokenExpiration!.Value, refreshToken.Token);
+
+                    await _dbContext.SaveChangesAsync();
+                }
 
                 // Get user roles
                 var roles = await _userManager.GetRolesAsync(user);
@@ -532,8 +558,11 @@ namespace Loyalty.Business.Services.Implementations.Users
             }
             catch (Exception ex)
             {
+                // Gözlənilməz xəta (DB bağlantısı, restart) "token rədd edildi" DEYİL. Əvvəl burada
+                // Success=false qaytarılırdı → controller 400 verirdi → app istifadəçini hesabdan çıxarırdı.
+                // İndi yuxarı atılır; controller 503 qaytarır və app sessiyanı saxlayıb sonra təkrar yoxlayır.
                 _logger.LogError(ex, "Unexpected error while refreshing token");
-                return new ServiceResult(false, $"Error refreshing token: {ex.Message}");
+                throw;
             }
         }
 

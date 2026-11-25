@@ -42,20 +42,29 @@ namespace Loyalty.Business.Helpers
         public const string RewardRule = "rewardRule";
         public const string FreeReward = "freeReward";
         public const string Discount = "discount";
+        /// <summary>Möhür irəliləyişi mətn kimi ("5/10") — "Cashback + Möhür" kartında balansla yanaşı göstərilir.</summary>
+        public const string Stamps = "stamps";
 
         public static readonly string[] AllIds =
-            { CustomerName, Balance, Cashback, Tier, CardNumber, PointsExpiry, LifetimePoints, ProgramName, RewardRule, FreeReward, Discount };
+            { CustomerName, Balance, Cashback, Tier, CardNumber, PointsExpiry, LifetimePoints, ProgramName, RewardRule, FreeReward, Discount, Stamps };
 
         /// <summary>
         /// Sonradan əlavə olunmuş sahələr: admin layout-u bunlardan əvvəl saxlanıbsa (siyahıda yoxdursa) default yuvada qalır —
         /// yeni sahə köhnə layout-larda gizli düşməsin. Yalnız açıq Hidden seçimi gizlədir.
         /// </summary>
-        private static readonly string[] LateIds = { Discount };
+        private static readonly string[] LateIds = { Discount, Stamps };
 
-        /// <summary>Hansı sahələr hansı template tipində mənalıdır (admin UI yalnız bunları göstərir).</summary>
-        public static bool IsApplicable(string id, CardTemplateType type) => type == CardTemplateType.ProgressBased
-            ? id is not (Balance or Cashback or Tier or LifetimePoints)
-            : id is not (RewardRule or FreeReward) && (id != Tier || type == CardTemplateType.TierBased);
+        /// <summary>
+        /// Hansı sahələr hansı template tipində mənalıdır (admin UI yalnız bunları göstərir).
+        /// separateStamps = "Cashback + Möhür": xal/cashback sahələri + möhür sahələri birlikdə.
+        /// </summary>
+        public static bool IsApplicable(string id, CardTemplateType type, bool separateStamps = false)
+        {
+            if (type == CardTemplateType.ProgressBased)
+                return id is not (Balance or Cashback or Tier or LifetimePoints);
+            if (id == Tier) return type == CardTemplateType.TierBased;
+            return separateStamps || id is not (RewardRule or FreeReward or Stamps);
+        }
 
         /// <summary>Apple yuva limitləri (storeCard).</summary>
         public static int SlotLimit(CardFieldSlot slot) => slot switch
@@ -74,10 +83,19 @@ namespace Loyalty.Business.Helpers
         public const int GoogleRowDocLimit = 3;
 
         /// <summary>Bugünkü (Faza 1) yerləşmə — admin heç nə seçməyibsə.</summary>
-        public static List<CardFieldSetting> DefaultFields(CardTemplateType type)
+        public static List<CardFieldSetting> DefaultFields(CardTemplateType type, bool separateStamps = false)
         {
             var list = new List<CardFieldSetting>();
-            if (type == CardTemplateType.ProgressBased)
+            if (separateStamps && type != CardTemplateType.ProgressBased)
+            {
+                list.Add(new() { Id = Balance, Slot = CardFieldSlot.Header, Order = 1 });
+                list.Add(new() { Id = CustomerName, Slot = CardFieldSlot.Secondary, Order = 1 });
+                list.Add(new() { Id = Stamps, Slot = CardFieldSlot.Secondary, Order = 2 });
+                list.Add(new() { Id = FreeReward, Slot = CardFieldSlot.Secondary, Order = 3 });
+                list.Add(new() { Id = Cashback, Slot = CardFieldSlot.Auxiliary, Order = 1 });
+                list.Add(new() { Id = Discount, Slot = CardFieldSlot.Auxiliary, Order = 2 });
+            }
+            else if (type == CardTemplateType.ProgressBased)
             {
                 list.Add(new() { Id = RewardRule, Slot = CardFieldSlot.Primary, Order = 1 });
                 list.Add(new() { Id = CustomerName, Slot = CardFieldSlot.Secondary, Order = 1 });
@@ -99,10 +117,11 @@ namespace Loyalty.Business.Helpers
         }
 
         /// <summary>Saxlanmış seçimləri default-ların üstünə qoy; naməlum id-lər atılır, çatışmayanlar gizli; tipə uyğun olmayanlar gizli; yuva limitləri (artıq → Back).</summary>
-        public static List<CardFieldSetting> Effective(IEnumerable<CardFieldSetting>? saved, CardTemplateType type, out List<string> warnings)
+        public static List<CardFieldSetting> Effective(IEnumerable<CardFieldSetting>? saved, CardTemplateType type, out List<string> warnings,
+            bool separateStamps = false)
         {
             warnings = new List<string>();
-            var result = DefaultFields(type);
+            var result = DefaultFields(type, separateStamps);
             if (saved != null)
             {
                 var savedList = saved.Where(f => f != null && AllIds.Contains(f.Id)).ToList();
@@ -119,7 +138,7 @@ namespace Loyalty.Business.Helpers
                     }
                 }
             }
-            foreach (var f in result.Where(f => !IsApplicable(f.Id, type) && f.Slot != CardFieldSlot.Hidden))
+            foreach (var f in result.Where(f => !IsApplicable(f.Id, type, separateStamps) && f.Slot != CardFieldSlot.Hidden))
                 f.Slot = CardFieldSlot.Hidden;
             foreach (var slot in new[] { CardFieldSlot.Header, CardFieldSlot.Primary, CardFieldSlot.Secondary, CardFieldSlot.Auxiliary })
             {
@@ -201,8 +220,10 @@ namespace Loyalty.Business.Helpers
             else { cashbackLabel = d.EffectiveCashbackLabel; cashbackText = $"{percent}%"; }
 
             var rule = s.RewardDescription ?? "";
+            var hasStamps = isProgress || s.SeparateStamps;
             return new Dictionary<string, CardFieldValue>
             {
+                [Stamps] = new(hasStamps ? $"{Math.Max(0, displaySteps)}/{Math.Max(1, s.TotalSteps)}" : "", "Möhür"),
                 [CustomerName] = new(customerFullName ?? "", isProgress ? null : d.EffectiveCustomerLabel),
                 [Balance] = new($"{FormatAmount(displayPoints, s)} {currency}", d.EffectiveBalanceLabel),
                 [Cashback] = new(cashbackText, cashbackLabel),
@@ -240,9 +261,19 @@ namespace Loyalty.Business.Helpers
         public static string FormatAmount(decimal value, CardTemplateSnapshot s)
         {
             var format = s.Design?.BalanceFormat ?? Dtos.Post.Main.BalanceFormat.Auto;
+            var multiplier = s.Design?.EffectiveBalanceMultiplier ?? 1m;
+            // Göstəriş əmsalı varsa dəyər artıq pul deyil (xal) → Auto rejimində tam ədəd kimi
             var integer = format == Dtos.Post.Main.BalanceFormat.Integer
-                || (format == Dtos.Post.Main.BalanceFormat.Auto && !IsMoneyCurrency(s.Currency));
+                || (format == Dtos.Post.Main.BalanceFormat.Auto && (multiplier != 1m || !IsMoneyCurrency(s.Currency)));
+            if (multiplier != 1m) value = DisplayAmount(value, s);
             return integer ? value.ToString("0.##", CultureInfo.InvariantCulture) : $"{value}";
+        }
+
+        /// <summary>Saxlanan balans → kartda göstərilən dəyər (göstəriş əmsalı tətbiq olunmuş; əmsal yoxdursa dəyişməz).</summary>
+        public static decimal DisplayAmount(decimal value, CardTemplateSnapshot s)
+        {
+            var multiplier = s.Design?.EffectiveBalanceMultiplier ?? 1m;
+            return multiplier == 1m ? value : value * multiplier;
         }
 
         /// <summary>Admin etiketi (PayMentType cashback-də faiz suffiksi qalır); null = etiketsiz.</summary>
@@ -301,7 +332,13 @@ namespace Loyalty.Business.Helpers
         /// Default Google class sətirləri (admin layout-u dəyişməyibsə). Endirim cashback / hədiyyə sayı ilə eyni sətirdədir —
         /// sınaq 2026-10-29: obyektdə modul yoxdursa Google elementi gizlədir, qonşu bütün eni tutur (boşluq qalmır).
         /// </summary>
-        public static List<List<string>> LegacyGoogleRows(CardTemplateType type) => type == CardTemplateType.ProgressBased
+        public static List<List<string>> LegacyGoogleRows(CardTemplateType type, bool separateStamps = false)
+            => separateStamps && type != CardTemplateType.ProgressBased
+            ? new List<List<string>>
+            {
+                new() { GoogleImageRow }, new() { CustomerName, Balance }, new() { Stamps, FreeReward }, new() { Cashback, Discount }, new() { GoogleBarcodeRow }
+            }
+            : type == CardTemplateType.ProgressBased
             ? new List<List<string>>
             {
                 new() { CustomerName }, new() { FreeReward, Discount }, new() { GoogleBarcodeRow }, new() { RewardRule }, new() { GoogleImageRow }

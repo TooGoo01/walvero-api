@@ -166,6 +166,12 @@ namespace Loyalty.Business.Services.Abstractions.Main
         /// <summary>Gözlənilən cashback hesabı üçün faiz (UI-dan).</summary>
         public decimal? CashbackPercent { get; set; }
         public bool IsProgress { get; set; }
+        /// <summary>
+        /// "Cashback + Möhür" kartı: qaydası olan (möhür) məhsullar faiz bazasından çıxır, qalanlarına faiz hesablanır.
+        /// </summary>
+        public bool Hybrid { get; set; }
+        /// <summary>Hybrid üçün: ilk sifariş faiz bonusu gözləyir — möhür yazılmır, bütün uyğun məhsullar bazaya düşür.</summary>
+        public bool WelcomeOrder { get; set; }
         /// <summary>Hansı proqramın kartı üçün (proqrama bağlı qaydalar); boş = inteqrasiyanın proqramı.</summary>
         public int? LoyaltyProgramId { get; set; }
     }
@@ -189,6 +195,8 @@ namespace Loyalty.Business.Services.Abstractions.Main
         public decimal EarnBase { get; set; }
         public decimal CashbackBase { get; set; }
         public decimal ExcludedNet { get; set; }
+        /// <summary>Hybrid: möhür (qaydalı) məhsulların bazadan çıxılan xalis məbləği.</summary>
+        public decimal RuleLinesNet { get; set; }
         public decimal? ExpectedCashback { get; set; }
         public decimal? ExpectedCashbackWithoutExclusions { get; set; }
         public int Steps { get; set; }

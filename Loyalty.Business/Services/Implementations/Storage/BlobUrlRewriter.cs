@@ -36,6 +36,18 @@ namespace Loyalty.Business.Services.Implementations.Storage
             return url;
         }
 
+        /// <summary>
+        /// Mətnin (məs. JSON gövdəsi) içindəki BÜTÜN storage host-larını CDN ilə əvəz edir.
+        /// CDN söndürülübsə mətn olduğu kimi qayıdır.
+        /// </summary>
+        public string RewriteAll(string body)
+        {
+            if (string.IsNullOrEmpty(body) || _cdnBaseUrl is null) return body;
+            foreach (var host in StorageHosts.BlobHosts)
+                body = body.Replace("https://" + host, _cdnBaseUrl, System.StringComparison.OrdinalIgnoreCase);
+            return body;
+        }
+
         /// <summary>CDN bazası (sonda / yoxdur); CDN söndürülübsə null.</summary>
         public string? CdnBaseUrl => _cdnBaseUrl;
     }

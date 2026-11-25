@@ -87,6 +87,7 @@ namespace Loyalty.DataAccess.Context
         public DbSet<TelegramLinkCode> TelegramLinkCodes { get; set; }
         public DbSet<LinkClickEvent> LinkClickEvents { get; set; }
         public DbSet<AiReferencePlace> AiReferencePlaces { get; set; }
+        public DbSet<AiChatLog> AiChatLogs { get; set; }
         public DbSet<MenuPopup> MenuPopups { get; set; }
         public DbSet<TenantNotificationLog> TenantNotificationLogs { get; set; }
         public DbSet<ScheduledNotification> ScheduledNotifications { get; set; }
@@ -98,6 +99,8 @@ namespace Loyalty.DataAccess.Context
         public DbSet<PosNomenclatureCache> PosNomenclatureCaches { get; set; }
         public DbSet<PosObservedProduct> PosObservedProducts { get; set; }
         public DbSet<PosObservedDiscount> PosObservedDiscounts { get; set; }
+        public DbSet<PosObservedPaymentType> PosObservedPaymentTypes { get; set; }
+        public DbSet<PosEarnBlockRule> PosEarnBlockRules { get; set; }
         public DbSet<LinkPage> LinkPages { get; set; }
         public DbSet<LinkPageItem> LinkPageItems { get; set; }
         public DbSet<LinkPageClickEvent> LinkPageClickEvents { get; set; }
@@ -1322,6 +1325,36 @@ namespace Loyalty.DataAccess.Context
                     .OnDelete(DeleteBehavior.Cascade);
             });
 
+            // ==== POS OBSERVED PAYMENT TYPE (sifarişlərdə görünən ödəniş növləri) ====
+            modelBuilder.Entity<PosObservedPaymentType>(entity =>
+            {
+                entity.ToTable("PosObservedPaymentTypes");
+                entity.HasKey(x => x.Id);
+                entity.Property(x => x.PaymentTypeId).IsRequired().HasMaxLength(100);
+                entity.Property(x => x.Name).HasMaxLength(300);
+                entity.HasIndex(x => new { x.TenantIntegrationId, x.PaymentTypeId }).IsUnique();
+
+                entity.HasOne(x => x.TenantIntegration)
+                    .WithMany()
+                    .HasForeignKey(x => x.TenantIntegrationId)
+                    .OnDelete(DeleteBehavior.Cascade);
+            });
+
+            // ==== POS EARN BLOCK RULE (bonussuz sifariş: ödəniş / endirim növü) ====
+            modelBuilder.Entity<PosEarnBlockRule>(entity =>
+            {
+                entity.ToTable("PosEarnBlockRules");
+                entity.HasKey(x => x.Id);
+                entity.Property(x => x.ExternalId).IsRequired().HasMaxLength(100);
+                entity.Property(x => x.Name).HasMaxLength(300);
+                entity.HasIndex(x => new { x.TenantIntegrationId, x.Kind, x.ExternalId });
+
+                entity.HasOne(x => x.TenantIntegration)
+                    .WithMany()
+                    .HasForeignKey(x => x.TenantIntegrationId)
+                    .OnDelete(DeleteBehavior.Cascade);
+            });
+
             modelBuilder.Entity<PosObservedProduct>(entity =>
             {
                 entity.ToTable("PosObservedProducts");
@@ -1475,6 +1508,19 @@ namespace Loyalty.DataAccess.Context
                 entity.Property(e => e.Latitude).HasPrecision(9, 6);
                 entity.Property(e => e.Longitude).HasPrecision(9, 6);
                 entity.HasIndex(e => e.Name);
+            });
+
+            // ==== AI CHAT LOG (köməkçi sorğularının analitikası) ====
+            modelBuilder.Entity<AiChatLog>(entity =>
+            {
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.Question).IsRequired().HasMaxLength(1000);
+                entity.Property(e => e.Reply).HasMaxLength(4000);
+                entity.Property(e => e.ToolNames).HasMaxLength(300);
+                entity.Property(e => e.Error).HasMaxLength(50);
+                entity.Property(e => e.Deployment).HasMaxLength(100);
+                entity.HasIndex(e => e.PublicId).IsUnique();
+                entity.HasIndex(e => e.AskedAt);
             });
 
             // ==== MENU POPUP (menu-app kampaniya popup-u) ====

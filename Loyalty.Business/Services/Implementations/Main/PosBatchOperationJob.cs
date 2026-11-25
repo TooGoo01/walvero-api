@@ -147,7 +147,7 @@ namespace Loyalty.Business.Services.Implementations.Main
             }
 
             if (string.Equals(req.EventType, "OrderClosed", StringComparison.OrdinalIgnoreCase)
-                && (req.Items?.Count > 0 || req.Discounts?.Count > 0))
+                && (req.Items?.Count > 0 || req.Discounts?.Count > 0 || req.Payments?.Count > 0))
                 await RecordObservedProductsAsync(ctx.TenantIntegrationId, req, ct);
         }
 
@@ -165,6 +165,10 @@ namespace Loyalty.Business.Services.Implementations.Main
                     await recorder.RecordAsync(tenantIntegrationId, req.Items, ct);
                 if (req.Discounts?.Count > 0)
                     await recorder.RecordDiscountsAsync(tenantIntegrationId, req.Discounts, ct);
+                // Ödəniş növləri — "bonussuz sifariş" qaydası üçün seçim siyahısı
+                if (req.Payments?.Count > 0)
+                    await scope.ServiceProvider.GetRequiredService<IPosEarnBlockRuleService>()
+                        .RecordPaymentsAsync(tenantIntegrationId, req.Payments, ct);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {

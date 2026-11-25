@@ -115,6 +115,16 @@ namespace Loyalty.Business.Services.Implementations.Main
                 freeRewardText = $"{freeRewardCount} {freeRewardLabel}";
             }
 
+            // "Cashback + Möhür": möhür balansla yanaşı, ayrı sahələrdə
+            string? stampProgressText = null;
+            string? stampFreeRewardText = null;
+            if (!suspended && snapshot.SeparateStamps && snapshot.TemplateType != CardTemplateType.ProgressBased)
+            {
+                int totalSteps = Math.Max(1, snapshot.TotalSteps);
+                stampProgressText = $"{Math.Clamp(card.CurrentSteps, 0, totalSteps)}/{totalSteps}";
+                stampFreeRewardText = $"{card.CompletedCycles} {snapshot.FreeRewardLabel ?? "Pulsuz içki"}";
+            }
+
             // Build design DTO (minimal fields used in wallet list)
             var design = new CardDesignDto
             {
@@ -145,7 +155,11 @@ namespace Loyalty.Business.Services.Implementations.Main
                 categoryId = tenant.categoryId,
                 Design = design,
                 progressText = progressText,
-                freeRewardText = freeRewardText
+                freeRewardText = freeRewardText,
+                stampProgressText = stampProgressText,
+                stampFreeRewardText = stampFreeRewardText,
+                balanceMultiplier = snapshot.Design?.EffectiveBalanceMultiplier ?? 1m,
+                balanceUnit = Helpers.CardFieldCatalog.EffectiveUnit(snapshot)
             };
         }
 

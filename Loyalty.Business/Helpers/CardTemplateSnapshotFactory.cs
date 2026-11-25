@@ -74,6 +74,7 @@ namespace Loyalty.Business.Helpers
                 OneRedeem = ct.OneRedeem,
                 PayMentType = ct.PayMentType,
                 RewardAsPoints = ct.RewardAsPoints,
+                SeparateStamps = ct.HasSeparateStamps,
                 // Currency (Para birimi)
                 Currency = string.IsNullOrWhiteSpace(ct.Currency) ? "AZN" : ct.Currency,
                 // Colors (CardTemplate üstünlük, boşdursa Branding → default)

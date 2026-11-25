@@ -1,3 +1,4 @@
+using Loyalty.Business.Helpers;
 using Loyalty.Business.Dtos.Get.Main;
 using Loyalty.Business.Dtos.Post.Main;
 using Loyalty.Business.Results;
@@ -189,8 +190,14 @@ namespace Loyalty.Business.Services.Implementations.Main
                 var beforeSteps = card.CurrentSteps;
                 var beforeCompletedCycles = card.CompletedCycles;
 
+                // "Cashback + Möhür" kartının möhür sətri: yalnız möhür sayğacı dəyişir, pul balansı yox.
+                bool stampRow = originalTransaction.Unit == TransactionUnit.Stamps;
+
                 // Apply reverse delta (opposite of original)
-                ApplyReverseDelta(card, snapshot, reverseDelta, originalTransaction.Type);
+                if (stampRow)
+                    StampMath.Add(card, snapshot.TotalSteps, (int)reverseDelta);
+                else
+                    ApplyReverseDelta(card, snapshot, reverseDelta, originalTransaction.Type);
 
                 // Calculate reversed amount/points (decimal — kəsr saxlanır)
                 decimal reversedPoints = Math.Abs(reverseDelta);
@@ -202,8 +209,9 @@ namespace Loyalty.Business.Services.Implementations.Main
                     LoyaltyCardId = card.Id,
                     Type = TransactionType.Adjusted,
                     Status = RedeemStatus.Applied,
-                    Points = card.CurrentPoints,
-                    BalanceAfter = card.CurrentPoints,
+                    Points = stampRow ? StampMath.Total(card, snapshot.TotalSteps) : card.CurrentPoints,
+                    BalanceAfter = stampRow ? StampMath.Total(card, snapshot.TotalSteps) : card.CurrentPoints,
+                    Unit = originalTransaction.Unit,
                     Amount = reversedAmount,
                     ReferenceNumber = card.BarcodeValue,
                     OrderId = dto.OrderId is { Length: > 450 } ? dto.OrderId[..450] : dto.OrderId, // sütun nvarchar(450)
@@ -424,6 +432,7 @@ namespace Loyalty.Business.Services.Implementations.Main
                 // ProgressBased: xal = tam addım sayı, proporsional kəsr mənasızdır — yalnız məbləğ dəyişir.
                 // Köhnə məbləğ/xal 0 və ya null-dursa nisbət qurmaq mümkün deyil — yalnız məbləğ dəyişir.
                 if (snapshot.TemplateType != CardTemplateType.ProgressBased
+                    && tx.Unit != TransactionUnit.Stamps
                     && oldAmount.HasValue && oldAmount.Value != 0m
                     && oldPoints != 0m)
                 {
@@ -562,11 +571,19 @@ namespace Loyalty.Business.Services.Implementations.Main
                     }
 
                     decimal delta = 0m;
+                    int stampDelta = 0; // "Cashback + Möhür" kartının möhür sətirləri — pul balansına qarışmır
                     foreach (var tx in cardGroup)
                     {
                         // Yalnız Applied tx balansa yazılıb — yalnız onun effekti geri alınır.
                         // Adjusted-in Points sahəsi delta yox, son balansdır — etibarlı geri alına bilməz.
-                        if (tx.Status == RedeemStatus.Applied)
+                        if (tx.Status == RedeemStatus.Applied && tx.Unit == TransactionUnit.Stamps)
+                        {
+                            if (tx.Type == TransactionType.Earned || tx.Type == TransactionType.Bonus)
+                                stampDelta -= (int)Math.Abs(tx.Points);
+                            else if (tx.Type == TransactionType.Redeemed)
+                                stampDelta += (int)Math.Abs(tx.Points);
+                        }
+                        else if (tx.Status == RedeemStatus.Applied)
                         {
                             if (tx.Type == TransactionType.Earned || tx.Type == TransactionType.Bonus)
                                 delta -= Math.Abs(tx.Points);
@@ -582,7 +599,7 @@ namespace Loyalty.Business.Services.Implementations.Main
                         deleted++;
                     }
 
-                    if (delta != 0m)
+                    if (delta != 0m || stampDelta != 0)
                     {
                         var program = await _dbContext.Set<LoyaltyProgram>()
                             .Include(p => p.CardTemplate)
@@ -597,7 +614,10 @@ namespace Loyalty.Business.Services.Implementations.Main
                                 (url) => url);
 
                             var beforePoints = card.CurrentPoints;
-                            BalanceMath.ApplyDelta(card, snapshot, delta);
+                            if (delta != 0m)
+                                BalanceMath.ApplyDelta(card, snapshot, delta);
+                            if (stampDelta != 0)
+                                StampMath.Add(card, snapshot.TotalSteps, stampDelta);
                             cardRepo.Update(card);
                             walletUpdates.Add((card, snapshot, delta));
 

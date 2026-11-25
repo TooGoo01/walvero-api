@@ -69,6 +69,8 @@ namespace Loyalty.Business.Dtos.Post.Main
         /// <summary>0 = Auto, 1 = tam ədəd, 2 = onluq.</summary>
         public int? BalanceFormat { get; set; }
         public bool? BalanceNotify { get; set; }
+        /// <summary>Balans göstəriş əmsalı (bax CardDesignSettings.BalanceMultiplier). null = toxunma; 0/1 = əmsalsız.</summary>
+        [System.ComponentModel.DataAnnotations.Range(0, 1000000)] public decimal? BalanceMultiplier { get; set; }
         [MaxLength(80)] public string? BalanceChangeText { get; set; }
 
         /// <summary>Faza 2 "Sahələr": JSON (bax CardLayoutUpdateDto). null = toxunma.</summary>
