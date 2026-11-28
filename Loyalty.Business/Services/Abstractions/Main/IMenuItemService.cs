@@ -22,5 +22,11 @@ namespace Loyalty.Business.Services.Abstractions.Main
 
         /// <summary>Toplu mətn-sahə redaktəsi (yalnız dolu sahələr); yenilənən id-ləri qaytarır.</summary>
         Task<ServiceResult> BulkUpdateAsync(BulkUpdateMenuItemDto dto, int? lockedBranchId);
+
+        /// <summary>Tenant-ın arxivdəki itemləri (admin üçün).</summary>
+        Task<ServiceResult> GetArchivedAsync(int tenantId, int? branchId, bool branchScoped);
+
+        /// <summary>Itemləri arxivə göndərir və ya arxivdən qaytarır; dəyişən id-ləri qaytarır.</summary>
+        Task<ServiceResult> SetArchivedAsync(SetMenuItemsArchivedDto dto, int? lockedBranchId);
     }
 }

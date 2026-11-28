@@ -107,10 +107,90 @@ namespace Loyalty.Business.Services.Implementations.Main
                 return new ServiceResult(false, "Menyu elementi tapılmadı");
 
             entity.IsActive = false;
+            entity.ArchivedAt = null; // arxivdən silinəndə arxiv siyahısından da çıxır
             _unitOfWork.Repository<MenuItem>().Update(entity);
             _unitOfWork.Commit();
 
             return new ServiceResult(true, "Menyu elementi uğurla silindi");
+        }
+
+        public async Task<ServiceResult> GetArchivedAsync(int tenantId, int? branchId, bool branchScoped)
+        {
+            var query = _db.MenuItems
+                .AsNoTracking()
+                .Include(mi => mi.Branch)
+                .Include(mi => mi.MenuItemImages)
+                .Where(mi => !mi.IsActive && mi.ArchivedAt != null
+                          && (mi.TenantId == tenantId || mi.MenuCategory.TenantId == tenantId));
+
+            if (branchScoped)
+                query = query.Where(mi => mi.BranchId == branchId);
+            else if (branchId.HasValue)
+                query = query.Where(mi => mi.BranchId == branchId.Value);
+
+            var entities = await query
+                .OrderByDescending(mi => mi.ArchivedAt)
+                .ThenBy(mi => mi.Id)
+                .ToListAsync();
+            return new ServiceResult(true, _mapper.Map<List<GetMenuItemDto>>(entities));
+        }
+
+        public async Task<ServiceResult> SetArchivedAsync(SetMenuItemsArchivedDto dto, int? lockedBranchId)
+        {
+            var ids = dto.Ids?.Where(i => i > 0).Distinct().ToList() ?? new List<int>();
+            if (ids.Count == 0)
+                return new ServiceResult(false, "Item seçilməyib");
+
+            // Arxivə yalnız aktiv item gedir; arxivdən yalnız arxivdəki qayıdır (silinmiş item qayıtmır).
+            var query = _db.MenuItems
+                .Include(mi => mi.MenuCategory)
+                .Where(mi => ids.Contains(mi.Id)
+                          && (mi.TenantId == dto.TenantId || mi.MenuCategory.TenantId == dto.TenantId));
+            query = dto.Archived
+                ? query.Where(mi => mi.IsActive)
+                : query.Where(mi => !mi.IsActive && mi.ArchivedAt != null);
+            if (lockedBranchId.HasValue)
+                query = query.Where(mi => mi.BranchId == lockedBranchId.Value);
+
+            var entities = await query.ToListAsync();
+            if (entities.Count == 0)
+                return new ServiceResult(false, "Seçilmiş itemlər tapılmadı");
+
+            var changed = new List<int>();
+            var orphaned = 0;
+            foreach (var e in entities)
+            {
+                if (dto.Archived)
+                {
+                    e.IsActive = false;
+                    e.ArchivedAt = DateTime.UtcNow;
+                }
+                else
+                {
+                    // Kateqoriyası silinmiş item qaytarılsa heç yerdə görünməzdi
+                    if (e.MenuCategory == null || !e.MenuCategory.IsActive)
+                    {
+                        orphaned++;
+                        continue;
+                    }
+                    e.IsActive = true;
+                    e.ArchivedAt = null;
+                }
+                changed.Add(e.Id);
+            }
+
+            if (changed.Count > 0)
+                await _db.SaveChangesAsync();
+
+            if (changed.Count == 0)
+                return new ServiceResult(false, "Kateqoriyası silindiyi üçün item bərpa olunmadı");
+
+            var message = dto.Archived
+                ? $"{changed.Count} item arxivə göndərildi"
+                : $"{changed.Count} item bərpa olundu";
+            if (orphaned > 0)
+                message += $"; {orphaned} itemin kateqoriyası silinib, bərpa olunmadı";
+            return new ServiceResult(true, changed, message);
         }
 
         public async Task<ServiceResult> GetById(int id)

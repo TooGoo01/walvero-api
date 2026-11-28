@@ -34,6 +34,12 @@ namespace Loyalty.DataAccess.Entities.Main
         // Admin-controlled display order within the category. Default 0 → falls back to Id ordering.
         public int SortOrder { get; set; }
 
+        /// <summary>
+        /// Arxivləşdirilmə vaxtı. Arxivdəki item IsActive=false olur (bütün public sorğulardan
+        /// özü düşür) və bu sahə dolu olur; silinmiş item-də IsActive=false, ArchivedAt=null.
+        /// </summary>
+        public DateTime? ArchivedAt { get; set; }
+
         public string? IngredientVideoUrl { get; set; }
         public string? IngredientVideoFileName { get; set; }
         public string? IngredientVideoPosterUrl { get; set; }

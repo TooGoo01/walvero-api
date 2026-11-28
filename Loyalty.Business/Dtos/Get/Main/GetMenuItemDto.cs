@@ -19,6 +19,7 @@ namespace Loyalty.Business.Dtos.Get.Main
         public int? TenantId { get; set; }
         public int? BranchId { get; set; }
         public string? BranchName { get; set; }
+        public DateTime? ArchivedAt { get; set; }
         public string? IngredientVideoUrl { get; set; }
         public string? IngredientVideoPosterUrl { get; set; }
         public List<GetMenuItemImageDto>? MenuItemImages { get; set; }

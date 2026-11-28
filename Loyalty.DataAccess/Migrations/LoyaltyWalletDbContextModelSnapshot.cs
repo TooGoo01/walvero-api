@@ -2204,6 +2204,9 @@ namespace Loyalty.DataAccess.Migrations
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
+                    b.Property<DateTime?>("ArchivedAt")
+                        .HasColumnType("datetime2");
+
                     b.Property<string>("AzDescription")
                         .HasMaxLength(1000)
                         .HasColumnType("nvarchar(1000)");

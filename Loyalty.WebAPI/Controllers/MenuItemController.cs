@@ -495,6 +495,48 @@ namespace Loyalty.WebAPI.Controllers
             return result.Success ? Ok(result) : BadRequest(result);
         }
 
+        /// <summary>Arxivdəki itemlər (admin).</summary>
+        [HttpGet]
+        [Authorize(AuthenticationSchemes = JwtBearerDefaults.AuthenticationScheme)]
+        [ProducesResponseType(typeof(ServiceResult<List<GetMenuItemDto>>), (int)HttpStatusCode.OK)]
+        [ProducesResponseType(typeof(ServiceResult), (int)HttpStatusCode.BadRequest)]
+        public async Task<IActionResult> ListArchived([FromQuery] int? tenantId = null, [FromQuery] int? branchId = null)
+        {
+            var resolvedTenantId = this.ScopedTenantId(tenantId, _tenantProvider);
+            if (!resolvedTenantId.HasValue)
+                return BadRequest(new ServiceResult(false, "Tenant Id təyin olunmayıb"));
+
+            var branchScoped = IsBranchScoped();
+            var effectiveBranchId = branchScoped ? _tenantProvider.CurrentBranchId : branchId;
+
+            var result = await _menuItemService.GetArchivedAsync(resolvedTenantId.Value, effectiveBranchId, branchScoped);
+            return result.Success ? Ok(result) : BadRequest(result);
+        }
+
+        /// <summary>Itemləri arxivə göndərir (archived=true) və ya arxivdən qaytarır.</summary>
+        [HttpPost]
+        [Authorize(AuthenticationSchemes = JwtBearerDefaults.AuthenticationScheme)]
+        [ProducesResponseType(typeof(ServiceResult), (int)HttpStatusCode.OK)]
+        [ProducesResponseType(typeof(ServiceResult), (int)HttpStatusCode.BadRequest)]
+        public async Task<IActionResult> SetArchived([FromBody] SetMenuItemsArchivedDto dto)
+        {
+            // Tenant-a bağlı işçi body-də başqa tenant göndərə bilməz
+            dto.TenantId = this.ScopedTenantId(dto.TenantId > 0 ? dto.TenantId : null, _tenantProvider) ?? 0;
+            if (dto.TenantId <= 0)
+                return BadRequest(new ServiceResult(false, "Tenant Id təyin olunmayıb"));
+
+            int? lockedBranchId = null;
+            if (IsBranchScoped())
+            {
+                lockedBranchId = _tenantProvider.CurrentBranchId;
+                if (!lockedBranchId.HasValue)
+                    return StatusCode((int)HttpStatusCode.Forbidden, new ServiceResult(false, "Branch təyin olunmayıb"));
+            }
+
+            var result = await _menuItemService.SetArchivedAsync(dto, lockedBranchId);
+            return result.Success ? Ok(result) : BadRequest(result);
+        }
+
         [HttpDelete("{id}")]
         [Authorize(AuthenticationSchemes = JwtBearerDefaults.AuthenticationScheme)]
         [ProducesResponseType(typeof(ServiceResult), (int)HttpStatusCode.OK)]
