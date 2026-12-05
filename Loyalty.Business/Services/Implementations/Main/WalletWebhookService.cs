@@ -964,6 +964,17 @@ namespace Loyalty.Business.Services.Implementations.Main
             if (customerId == null && !string.IsNullOrWhiteSpace(request.CustomerPhone))
             {
                 var byPhone = await _customerRepo.GetByPhoneAsync(context.TenantId, request.CustomerPhone);
+                // Kassa "+994…" göndərir, DB-də "994…"/"0…" saxlanıla bilər — normallaşdırılmış variantlarla da yoxla
+                var e164 = byPhone == null ? PhoneNormalizer.ToE164(request.CustomerPhone) : null;
+                if (e164 != null)
+                {
+                    foreach (var variant in PhoneNormalizer.Variants(e164))
+                    {
+                        if (string.Equals(variant, request.CustomerPhone, StringComparison.Ordinal)) continue;
+                        byPhone = await _customerRepo.GetByPhoneAsync(context.TenantId, variant);
+                        if (byPhone != null) break;
+                    }
+                }
                 customerId = byPhone?.Id;
             }
             // Fallback: iiko müştəri GUID-i / telefonu tapılmadıqda loyallıq kart nömrəsi ilə tap.

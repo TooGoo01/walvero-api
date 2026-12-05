@@ -255,6 +255,24 @@ namespace Loyalty.Business.Services.Implementations.Main
             => PostRawAsync(accessToken, "/api/1/loyalty/iiko/customer/category/remove",
                 new { organizationId, customerId, categoryId }, ct);
 
+        public Task<IikoApiResult<IikoCustomerTransactionsResponse>> GetCustomerTransactionsByDateAsync(
+            string accessToken, Guid organizationId, Guid customerId, DateTime dateFrom, DateTime dateTo,
+            int pageNumber, int pageSize, CancellationToken ct = default)
+        {
+            // iiko tarix formatı "yyyy-MM-dd HH:mm:ss.fff"; Dictionary — açarlar olduğu kimi gedir.
+            var payload = new Dictionary<string, object>
+            {
+                ["organizationId"] = organizationId,
+                ["customerId"] = customerId,
+                ["dateFrom"] = dateFrom.ToString("yyyy-MM-dd HH:mm:ss.fff", System.Globalization.CultureInfo.InvariantCulture),
+                ["dateTo"] = dateTo.ToString("yyyy-MM-dd HH:mm:ss.fff", System.Globalization.CultureInfo.InvariantCulture),
+                ["pageNumber"] = pageNumber,
+                ["pageSize"] = pageSize
+            };
+            return PostWithStatusAsync<IikoCustomerTransactionsResponse>(
+                accessToken, "/api/1/loyalty/iiko/customer/transactions/by_date", payload, ct);
+        }
+
         // ── Private helpers ──
 
         private async Task<T?> PostAsync<T>(string? accessToken, string path, object payload, CancellationToken ct)

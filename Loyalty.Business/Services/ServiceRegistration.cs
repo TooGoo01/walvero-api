@@ -193,6 +193,7 @@ namespace Loyalty.Business.Services
             services.AddScoped<ISalesRepVisitService, SalesRepVisitService>();
             services.AddScoped<IPosSyncService, PosSyncService>();
             services.AddScoped<IPosCustomerIikoService, PosCustomerIikoService>();
+            services.AddScoped<IPosIikoReconcileService, PosIikoReconcileService>();
             services.AddScoped<IPosCustomerImportService, PosCustomerImportService>();
             services.AddScoped<IIikoLegacyBalanceService, IikoLegacyBalanceService>();
             services.AddScoped<IBranchService, BranchService>();

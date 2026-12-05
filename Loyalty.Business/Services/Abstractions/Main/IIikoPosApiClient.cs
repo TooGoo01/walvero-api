@@ -94,6 +94,41 @@ namespace Loyalty.Business.Services.Abstractions.Main
         /// <summary>Müştərini qonaq kateqoriyasından çıxar.</summary>
         Task<bool> RemoveCustomerCategoryAsync(
             string accessToken, Guid organizationId, Guid customerId, Guid categoryId, CancellationToken ct = default);
+
+        /// <summary>
+        /// Müştərinin iiko loyalty tranzaksiyaları tarix aralığında (`/loyalty/iiko/customer/transactions/by_date`).
+        /// pageNumber 0-dan başlayır. Read-only — kassa ↔ Walvero tutuşdurması üçün.
+        /// </summary>
+        Task<IikoApiResult<IikoCustomerTransactionsResponse>> GetCustomerTransactionsByDateAsync(
+            string accessToken, Guid organizationId, Guid customerId, DateTime dateFrom, DateTime dateTo,
+            int pageNumber, int pageSize, CancellationToken ct = default);
+    }
+
+    public class IikoCustomerTransactionsResponse
+    {
+        public List<IikoLoyaltyTransaction>? Transactions { get; set; }
+    }
+
+    /// <summary>iiko loyalty tranzaksiyası — sahələrin hamısı nullable (iiko versiyalarına görə dəyişə bilər).</summary>
+    [System.Text.Json.Serialization.JsonNumberHandling(System.Text.Json.Serialization.JsonNumberHandling.AllowReadingFromString)]
+    public class IikoLoyaltyTransaction
+    {
+        public string? Id { get; set; }
+        public string? OrderId { get; set; }
+        public int? OrderNumber { get; set; }
+        public decimal? OrderSum { get; set; }
+        public decimal? Sum { get; set; }
+        public decimal? PosBalance { get; set; }
+        public string? TypeName { get; set; }
+        public System.Text.Json.JsonElement? Type { get; set; }
+        public string? WhenCreated { get; set; }
+        public string? OrderCreateDate { get; set; }
+        public string? TerminalGroupId { get; set; }
+        public string? ProgramId { get; set; }
+        public string? MarketingCampaignId { get; set; }
+        public string? Comment { get; set; }
+        public bool? IsIgnored { get; set; }
+        public bool? IsDelivery { get; set; }
     }
 
     public class IikoGuestCategory

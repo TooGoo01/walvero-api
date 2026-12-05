@@ -166,9 +166,20 @@ namespace Loyalty.WebAPI.Controllers
                     _logger.LogWarning(dex, "iiko_transaction: payload DTO-ya deserialize olunmadı");
                 }
 
-                var terminalGroupId = request?.TerminalsGroup?.Id;
-                if (request == null || string.IsNullOrWhiteSpace(terminalGroupId))
+                // Parse xətası ayrıca mesajla — əvvəl "TerminalsGroup.Id is required" kimi görünür, səbəb gizlənirdi.
+                // RAW BODY yuxarıda artıq loglanıb.
+                if (request == null)
+                {
+                    _logger.LogError("iiko_transaction REJECTED: invalid payload (deserialize failed)");
+                    return Ok(new { success = false, message = "Invalid payload" });
+                }
+
+                var terminalGroupId = request.TerminalsGroup?.Id;
+                if (string.IsNullOrWhiteSpace(terminalGroupId))
+                {
+                    _logger.LogError("iiko_transaction REJECTED: TerminalsGroup.Id missing. orderId={OrderId}", request.OrderId);
                     return Ok(new { success = false, message = "TerminalsGroup.Id is required" });
+                }
 
                 // internalReq-i ctx-dən əvvəl qur — tenant tapılmasa da uğursuzluğu loglaya bilək.
                 var firstCustomer = request.Customer?.FirstOrDefault();
