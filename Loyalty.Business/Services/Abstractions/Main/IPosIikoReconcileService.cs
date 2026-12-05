@@ -42,6 +42,13 @@ namespace Loyalty.Business.Services.Abstractions.Main
         public decimal EarnDiffTotal { get; set; }
         /// <summary>withBalances=true və ya customerId verildikdə: müştəri üzrə balans xülasəsi.</summary>
         public List<IikoReconcileCustomerDto> Customers { get; set; } = new();
+        /// <summary>
+        /// Walvero-da emal olunub, amma kassanın loyalty tarixçəsində olmayan sifarişlər —
+        /// kassa sifarişi qonağa bağlayıb, iiko loyalty isə bonus yazmayıb.
+        /// </summary>
+        public List<IikoReconcileWalveroOnlyDto> WalveroOnlyOrders { get; set; } = new();
+        public int WalveroOnly { get; set; }
+        public decimal WalveroOnlyEarn { get; set; }
         public List<string> Errors { get; set; } = new();
         /// <summary>Kassanın ilk xam tranzaksiya JSON-u — sahə adlarını yoxlamaq üçün (yalnız skip=0).</summary>
         public string? SampleRaw { get; set; }
@@ -77,6 +84,18 @@ namespace Loyalty.Business.Services.Abstractions.Main
         public decimal? EarnDiff { get; set; }
     }
 
+    public class IikoReconcileWalveroOnlyDto
+    {
+        public string OrderId { get; set; } = string.Empty;
+        public string? OrderNumber { get; set; }
+        public DateTime RegDate { get; set; }
+        public int CustomerId { get; set; }
+        public string? CustomerName { get; set; }
+        public int? BranchId { get; set; }
+        public decimal TotalSum { get; set; }
+        public decimal WalveroEarn { get; set; }
+    }
+
     public class IikoReconcileNonOrderTxDto
     {
         public int CustomerId { get; set; }
@@ -101,6 +120,8 @@ namespace Loyalty.Business.Services.Abstractions.Main
         public decimal MissingIikoRedeem { get; set; }
         public decimal MatchedEarnDiff { get; set; }
         public decimal NonOrderSum { get; set; }
+        public int WalveroOnlyOrders { get; set; }
+        public decimal WalveroOnlyEarn { get; set; }
         public string? Note { get; set; }
     }
 

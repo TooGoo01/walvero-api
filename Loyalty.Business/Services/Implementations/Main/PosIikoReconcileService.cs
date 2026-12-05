@@ -91,6 +91,7 @@ namespace Loyalty.Business.Services.Implementations.Main
             var page = all.Skip(skip).Take(take).ToList();
             var orders = await CollectOrdersAsync(integrations, page, from, to, report, captureSample: skip == 0, ct);
             await MatchAsync(orders, ct);
+            await FindWalveroOnlyAsync(page, orders, from, to, report, ct);
 
             report.IikoOrders = orders.Count;
             report.Matched = orders.Count(o => o.Matched);
@@ -99,7 +100,7 @@ namespace Loyalty.Business.Services.Implementations.Main
             report.EarnMismatch = orders.Count(o => o.EarnDiff is { } d && Math.Abs(d) >= 0.01m);
             report.EarnDiffTotal = orders.Sum(o => o.EarnDiff ?? 0m);
             if (withBalances)
-                report.Customers = await BuildCustomerSummariesAsync(tenantId, page, orders, report.NonOrderTransactions, ct);
+                report.Customers = await BuildCustomerSummariesAsync(tenantId, page, orders, report.NonOrderTransactions, report.WalveroOnlyOrders, ct);
             report.ByTerminal = orders
                 .GroupBy(o => o.TerminalGroupId ?? "")
                 .Select(g => new IikoReconcileTerminalStatDto
@@ -283,7 +284,8 @@ namespace Loyalty.Business.Services.Implementations.Main
                     foreach (var tx in txs)
                     {
                         if (tx.IsIgnored == true) continue;
-                        if (!Guid.TryParse(tx.OrderId, out var orderGuid) || orderGuid == Guid.Empty)
+                        var rawOrderId = !string.IsNullOrWhiteSpace(tx.OrderId) ? tx.OrderId : tx.PosOrderId;
+                        if (!Guid.TryParse(rawOrderId, out var orderGuid) || orderGuid == Guid.Empty)
                         {
                             // Sifarişsiz hərəkət (əl ilə topup/chargeoff, kampaniya, idxal) — drift-i izah edir
                             if ((tx.Sum ?? 0m) != 0m && report.NonOrderTransactions.Count < 1000)
@@ -312,16 +314,18 @@ namespace Loyalty.Business.Services.Implementations.Main
                         }
                         o.OrderNumber ??= tx.OrderNumber;
                         if (tx.OrderSum is > 0 && tx.OrderSum > o.OrderSum) o.OrderSum = tx.OrderSum.Value;
-                        var when = tx.OrderCreateDate ?? tx.WhenCreated;
+                        var when = tx.WhenCreatedOrder ?? tx.OrderCreateDate ?? tx.WhenCreated;
                         if (when != null && (o.When == null || string.CompareOrdinal(when, o.When) < 0)) o.When = when;
                         if (o.TerminalGroupId == null && Guid.TryParse(tx.TerminalGroupId, out var tg))
                         {
                             o.TerminalGroupId = tg.ToString();
                             o.BranchName = branchByTerminal.GetValueOrDefault(o.TerminalGroupId);
                         }
-                        var sum = tx.Sum ?? 0m;
-                        if (sum > 0) o.IikoEarn += sum; else o.IikoRedeem += -sum;
                         var type = tx.TypeName ?? TypeText(tx.Type);
+                        var sum = tx.Sum ?? 0m;
+                        if (IsWalletRefill(type)) o.IikoEarn += sum;
+                        else if (IsWalletPay(type)) o.IikoRedeem += Math.Abs(sum);
+                        else if (string.Equals(type, "CloseOrder", StringComparison.OrdinalIgnoreCase) && sum > o.OrderSum) o.OrderSum = sum;
                         if (!string.IsNullOrWhiteSpace(type) && !o.Types.Contains(type)) o.Types.Add(type);
                     }
                     if (txs.Count < PageSize) break;
@@ -365,7 +369,7 @@ namespace Loyalty.Business.Services.Implementations.Main
 
         private async Task<List<IikoReconcileCustomerDto>> BuildCustomerSummariesAsync(
             int tenantId, List<CustomerRef> customers, List<IikoReconcileOrderDto> orders,
-            List<IikoReconcileNonOrderTxDto> nonOrder, CancellationToken ct)
+            List<IikoReconcileNonOrderTxDto> nonOrder, List<IikoReconcileWalveroOnlyDto> walveroOnly, CancellationToken ct)
         {
             var list = new List<IikoReconcileCustomerDto>();
             foreach (var c in customers)
@@ -382,6 +386,8 @@ namespace Loyalty.Business.Services.Implementations.Main
                     MatchedEarnDiff = mine.Sum(o => o.EarnDiff ?? 0m),
                     NonOrderSum = nonOrder.Where(t => t.CustomerId == c.CustomerId).Sum(t => t.Sum)
                 };
+                row.WalveroOnlyOrders = walveroOnly.Count(w => w.CustomerId == c.CustomerId);
+                row.WalveroOnlyEarn = walveroOnly.Where(w => w.CustomerId == c.CustomerId).Sum(w => w.WalveroEarn);
                 try
                 {
                     // Mövcud admin sinxron dialoqunun məntiqi (cüzdan seçimi, mapping/barcode/telefon axtarışı)
@@ -406,6 +412,60 @@ namespace Loyalty.Business.Services.Implementations.Main
                 list.Add(row);
             }
             return list.OrderByDescending(r => Math.Abs(r.Diff ?? 0m)).ToList();
+        }
+
+        private static bool IsWalletRefill(string? type)
+            => type != null && (type.StartsWith("Refill", StringComparison.OrdinalIgnoreCase)
+                                || type.Contains("Bonus", StringComparison.OrdinalIgnoreCase));
+
+        private static bool IsWalletPay(string? type)
+            => type != null && (type.StartsWith("Pay", StringComparison.OrdinalIgnoreCase)
+                                || type.Contains("ChargeOff", StringComparison.OrdinalIgnoreCase)
+                                || type.Contains("Withdraw", StringComparison.OrdinalIgnoreCase));
+
+        /// <summary>Walvero markerləri (iiko OrderClosed) — kassa loyalty tarixçəsində olmayanlar.</summary>
+        private async Task FindWalveroOnlyAsync(List<CustomerRef> customers, List<IikoReconcileOrderDto> iikoOrders,
+            DateTime from, DateTime to, IikoReconcileReportDto report, CancellationToken ct)
+        {
+            if (customers.Count == 0) return;
+            var ids = customers.Select(c => c.CustomerId).ToList();
+            var names = customers.ToDictionary(c => c.CustomerId, c => c.Name);
+            var cards = await _db.Set<LoyaltyCard>().AsNoTracking()
+                .Where(c => ids.Contains(c.CustomerId))
+                .Select(c => new { c.Id, c.CustomerId })
+                .ToListAsync(ct);
+            var cardIds = cards.Select(c => c.Id).ToList();
+            var custByCard = cards.ToDictionary(c => c.Id, c => c.CustomerId);
+            var fromUtc = from.AddHours(-12);
+            var toUtc = to.AddHours(12);
+            var markers = await _db.Set<PosOrderMarker>().AsNoTracking()
+                .Where(m => cardIds.Contains(m.LoyaltyCardId) && m.Source != "rkeeper"
+                            && m.EventType == "OrderClosed" && m.RegDate >= fromUtc && m.RegDate <= toUtc)
+                .Select(m => new { m.ExternalOrderId, m.OrderKey, m.OrderNumber, m.RegDate, m.LoyaltyCardId, m.BranchId, m.TotalSum, m.EarnedValue })
+                .ToListAsync(ct);
+
+            var known = iikoOrders.Select(o => o.OrderId).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var m in markers.OrderBy(m => m.RegDate))
+            {
+                var oid = m.ExternalOrderId;
+                if (string.IsNullOrWhiteSpace(oid) && m.OrderKey.StartsWith("iiko:"))
+                    oid = m.OrderKey.Split(':').ElementAtOrDefault(1);
+                if (!Guid.TryParse(oid, out var g) || known.Contains(g.ToString())) continue;
+                var cid = custByCard[m.LoyaltyCardId];
+                report.WalveroOnlyOrders.Add(new IikoReconcileWalveroOnlyDto
+                {
+                    OrderId = g.ToString(),
+                    OrderNumber = m.OrderNumber,
+                    RegDate = m.RegDate,
+                    CustomerId = cid,
+                    CustomerName = names.GetValueOrDefault(cid),
+                    BranchId = m.BranchId,
+                    TotalSum = m.TotalSum,
+                    WalveroEarn = m.EarnedValue
+                });
+            }
+            report.WalveroOnly = report.WalveroOnlyOrders.Count;
+            report.WalveroOnlyEarn = report.WalveroOnlyOrders.Sum(x => x.WalveroEarn);
         }
 
         private static void AddError(IikoReconcileReportDto report, string msg)

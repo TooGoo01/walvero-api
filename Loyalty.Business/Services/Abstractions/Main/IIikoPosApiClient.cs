@@ -115,6 +115,9 @@ namespace Loyalty.Business.Services.Abstractions.Main
     {
         public string? Id { get; set; }
         public string? OrderId { get; set; }
+        /// <summary>Real iiko cavabında sifariş id-si bu sahədədir (OrderId gəlmir).</summary>
+        public string? PosOrderId { get; set; }
+        public string? WhenCreatedOrder { get; set; }
         public int? OrderNumber { get; set; }
         public decimal? OrderSum { get; set; }
         public decimal? Sum { get; set; }
