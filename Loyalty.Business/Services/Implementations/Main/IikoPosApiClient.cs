@@ -212,11 +212,78 @@ namespace Loyalty.Business.Services.Implementations.Main
             return response?.Programs;
         }
 
+        private const int NomenclaturePageSize = 1000;   // iiko limiti: 1..1000
+        private const int NomenclatureMaxPages = 50;
+
+        /// <summary>
+        /// `/api/1/nomenclature` iiko tərəfindən bağlanıb (410 Gone, 2026-11). Yeni nomenklatura API-si:
+        /// v2/product/list + v2/group/list + v1/category/list (səhifələnir, apiLogin səviyyəsində — organizationId qəbul etmir).
+        /// Cavab köhnə <see cref="IikoNomenclatureResponse"/> formatına çevrilir ki, çağıranlar dəyişməsin.
+        /// </summary>
         public async Task<IikoNomenclatureResponse?> GetNomenclatureAsync(
             string accessToken, Guid organizationId, CancellationToken ct = default)
         {
-            return await PostAsync<IikoNomenclatureResponse>(
-                accessToken, "/api/1/nomenclature", new { organizationId }, ct);
+            var products = new List<IikoProduct>();
+            for (var page = 0; page < NomenclatureMaxPages; page++)
+            {
+                var r = await PostAsync<NomenclatureV2ProductPage>(accessToken, "/api/nomenclature/v2/product/list",
+                    new { limit = NomenclaturePageSize, offset = page * NomenclaturePageSize }, ct);
+                if (r == null)
+                {
+                    _logger.LogWarning("iiko nomenclature v2 products unavailable. organizationId={OrgId}, page={Page}", organizationId, page);
+                    if (page == 0) return null;
+                    break;
+                }
+                var items = r.Items ?? new();
+                products.AddRange(items.Where(p => p.ProductId != Guid.Empty).Select(p => new IikoProduct
+                {
+                    Id = p.ProductId,
+                    Name = p.Name,
+                    // Köhnə nomenklaturanın "code"-u = artikul (num) — plugin ProductNumber ilə eyni ("00571")
+                    Code = !string.IsNullOrWhiteSpace(p.ProductArticle) ? p.ProductArticle : p.Code,
+                    ParentGroup = p.ParentGroupId,
+                    GroupId = p.ParentGroupId,
+                    ProductCategoryId = p.CategoryId,
+                    Type = p.Type,
+                    IsDeleted = p.IsDeleted
+                }));
+                if (items.Count < NomenclaturePageSize || (r.TotalCount is { } total && products.Count >= total)) break;
+            }
+
+            var groups = new List<IikoProductGroup>();
+            for (var page = 0; page < NomenclatureMaxPages; page++)
+            {
+                var r = await PostAsync<NomenclatureV2GroupPage>(accessToken, "/api/nomenclature/v2/group/list",
+                    new { limit = NomenclaturePageSize, offset = page * NomenclaturePageSize }, ct);
+                var items = r?.Groups ?? new();
+                groups.AddRange(items.Where(g => g.GroupId != Guid.Empty).Select(g => new IikoProductGroup
+                {
+                    Id = g.GroupId,
+                    Name = g.Name,
+                    ParentGroup = g.ParentId,
+                    IsDeleted = g.IsDeleted
+                }));
+                if (r == null || items.Count < NomenclaturePageSize) break;
+            }
+
+            var categories = new List<IikoProductCategory>();
+            for (var page = 0; page < NomenclatureMaxPages; page++)
+            {
+                var r = await PostAsync<NomenclatureV1CategoryPage>(accessToken, "/api/nomenclature/v1/category/list",
+                    new { includeDeleted = true, limit = NomenclaturePageSize, offset = page * NomenclaturePageSize }, ct);
+                var items = r?.Items ?? new();
+                categories.AddRange(items.Where(c => c.Id != Guid.Empty).Select(c => new IikoProductCategory
+                {
+                    Id = c.Id,
+                    Name = c.Name,
+                    IsDeleted = c.IsDeleted
+                }));
+                if (r == null || items.Count < NomenclaturePageSize || (r.TotalCount is { } total && categories.Count >= total)) break;
+            }
+
+            _logger.LogInformation("iiko nomenclature v2 loaded. organizationId={OrgId}, products={Products}, groups={Groups}, categories={Categories}",
+                organizationId, products.Count, groups.Count, categories.Count);
+            return new IikoNomenclatureResponse { Products = products, Groups = groups, ProductCategories = categories };
         }
 
         public async Task<List<IikoGuestCategory>?> GetGuestCategoriesAsync(
@@ -247,12 +314,13 @@ namespace Loyalty.Business.Services.Implementations.Main
 
         public Task<bool> AddCustomerCategoryAsync(
             string accessToken, Guid organizationId, Guid customerId, Guid categoryId, CancellationToken ct = default)
-            => PostRawAsync(accessToken, "/api/1/loyalty/iiko/customer/category/add",
+            // iiko spesifikasiyası: customer_category/add (customer/category/add → 404 "Endpoint not found")
+            => PostRawAsync(accessToken, "/api/1/loyalty/iiko/customer_category/add",
                 new { organizationId, customerId, categoryId }, ct);
 
         public Task<bool> RemoveCustomerCategoryAsync(
             string accessToken, Guid organizationId, Guid customerId, Guid categoryId, CancellationToken ct = default)
-            => PostRawAsync(accessToken, "/api/1/loyalty/iiko/customer/category/remove",
+            => PostRawAsync(accessToken, "/api/1/loyalty/iiko/customer_category/remove",
                 new { organizationId, customerId, categoryId }, ct);
 
         public Task<IikoApiResult<IikoCustomerTransactionsResponse>> GetCustomerTransactionsByDateAsync(
@@ -386,6 +454,43 @@ namespace Loyalty.Business.Services.Implementations.Main
                 _logger.LogError(ex, "iiko API request to {Path} failed", path);
                 return false;
             }
+        }
+
+        private class NomenclatureV2ProductPage
+        {
+            public List<NomenclatureV2Product>? Items { get; set; }
+            public int? TotalCount { get; set; }
+        }
+
+        private class NomenclatureV2Product
+        {
+            public Guid ProductId { get; set; }
+            public string? Name { get; set; }
+            public string? Code { get; set; }
+            public string? ProductArticle { get; set; }
+            public Guid? ParentGroupId { get; set; }
+            public Guid? CategoryId { get; set; }
+            public string? Type { get; set; }
+            public bool IsDeleted { get; set; }
+        }
+
+        private class NomenclatureV2GroupPage
+        {
+            public List<NomenclatureV2Group>? Groups { get; set; }
+        }
+
+        private class NomenclatureV2Group
+        {
+            public Guid GroupId { get; set; }
+            public string? Name { get; set; }
+            public Guid? ParentId { get; set; }
+            public bool IsDeleted { get; set; }
+        }
+
+        private class NomenclatureV1CategoryPage
+        {
+            public List<IikoProductCategory>? Items { get; set; }
+            public int? TotalCount { get; set; }
         }
 
         private class IikoTokenResponse
