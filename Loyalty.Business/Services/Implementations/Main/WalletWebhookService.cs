@@ -1583,7 +1583,10 @@ namespace Loyalty.Business.Services.Implementations.Main
             // (öz topup-umuzun güzgü əks-sədası WalveroRules-da balansa toxunmur)
             var pushToPos = PosEarnRouting.PushBalanceAfterOrderEarn(earnSource)
                             && templateType != CardTemplateType.ProgressBased && netDelta != 0;
-            if (welcomeBonus > 0 || pushToPos)
+            // Legacy: kassa ilk sifariş bonusunu öz kampaniyası ilə özü yazır — Walvero-nun push-u onu ikiqatlaşdırır
+            // (push kassanın öz yazısından əvvəl oxuyur → fərqi topup edir → sonra kassa da yazır).
+            var pushWelcome = welcomeBonus > 0 && PosEarnRouting.PushWelcomeBonusToPos(earnSource);
+            if (pushWelcome || pushToPos)
                 await _welcomeBonus.SyncPosBalanceSafeAsync(context.TenantId, c.CustomerId, c.CurrentPoints, ct);
 
             string msg = hybrid

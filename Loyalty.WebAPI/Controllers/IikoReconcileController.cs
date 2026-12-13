@@ -15,10 +15,23 @@ namespace Loyalty.WebAPI.Controllers
     public class IikoReconcileController : ControllerBase
     {
         private readonly IPosIikoReconcileService _service;
+        private readonly IPosCustomerIikoService _customerIiko;
 
-        public IikoReconcileController(IPosIikoReconcileService service)
+        public IikoReconcileController(IPosIikoReconcileService service, IPosCustomerIikoService customerIiko)
         {
             _service = service;
+            _customerIiko = customerIiko;
+        }
+
+        /// <summary>
+        /// Walvero kartı + kassa cüzdanı eyni hədəfə (məs. ikiqat xoş gəldin düzəlişi).
+        /// Body: {customerId, target, expectedIiko, expectedWalvero, reason, dryRun:true}
+        /// </summary>
+        [HttpPost("set-balance")]
+        public async Task<IActionResult> SetBalance([FromQuery] int tenantId, [FromBody] Loyalty.Business.Dtos.Post.Main.IikoSetBalanceDto dto, CancellationToken ct = default)
+        {
+            var result = await _customerIiko.SetBalanceAsync(tenantId, dto, ct);
+            return result.Success ? Ok(result) : BadRequest(result);
         }
 
         /// <summary>?tenantId=56&amp;from=2026-11-05&amp;to=2026-12-06&amp;skip=0&amp;take=100&amp;onlyMissing=true&amp;customerId=&amp;withBalances=false</summary>

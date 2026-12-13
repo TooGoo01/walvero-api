@@ -47,6 +47,12 @@ namespace Loyalty.Business.Helpers
         public static bool PushBalanceAfterOrderEarn(PosEarnSource source) => source == PosEarnSource.WalveroRules;
 
         /// <summary>
+        /// OrderClosed-da verilən ilk sifariş (xoş gəldin) bonusundan sonra balans iiko cüzdanına göndərilsinmi.
+        /// Legacy-də yox: kassa həmin sifarişə öz bonusunu (ilk sifariş kampaniyası daxil) özü yazır, push ikiqat yaradır (pims 2026-12).
+        /// </summary>
+        public static bool PushWelcomeBonusToPos(PosEarnSource source) => source != PosEarnSource.Legacy;
+
+        /// <summary>
         /// Möhür proqramında heç bir məhsul qaydası uyğun gəlmədikdə sifariş başına möhür (LoyaltyProgram.StepsPerOrder).
         /// </summary>
         public static int StepsForOrder(int? stepsPerOrder, bool anyRuleMatched, CardTemplateType effectiveType)

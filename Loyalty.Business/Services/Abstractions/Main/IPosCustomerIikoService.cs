@@ -28,5 +28,8 @@ namespace Loyalty.Business.Services.Abstractions.Main
         /// Möhür kartında dövrlər balansdan yenidən qurulur. Apply=false — önbaxış.
         /// </summary>
         Task<ServiceResult<IikoProgramPullResultDto>> PullProgramBalancesAsync(int tenantId, IikoProgramPullDto dto, CancellationToken ct = default);
+
+        /// <summary>Super admin: Walvero + kassa cüzdanını eyni hədəfə qoy (gözlənilən cari dəyərlər yoxlanır). DryRun default.</summary>
+        Task<ServiceResult<PosCustomerIikoStatusDto>> SetBalanceAsync(int tenantId, IikoSetBalanceDto dto, CancellationToken ct = default);
     }
 }

@@ -410,12 +410,60 @@ namespace Loyalty.Business.Services.Implementations.Main
             return ServiceResult<IikoProgramPullResultDto>.Ok(result);
         }
 
+        public async Task<ServiceResult<PosCustomerIikoStatusDto>> SetBalanceAsync(int tenantId, IikoSetBalanceDto dto, CancellationToken ct = default)
+        {
+            if (dto.Target < 0) return ServiceResult<PosCustomerIikoStatusDto>.Fail("Hədəf mənfi ola bilməz.");
+            var (ctx, error) = await LoadAsync(tenantId, dto.CustomerId, null, null, ct);
+            if (ctx == null) return ServiceResult<PosCustomerIikoStatusDto>.Fail(error!);
+            if (ctx.DefaultCard == null) return ServiceResult<PosCustomerIikoStatusDto>.Fail("Aktiv kart yoxdur.");
+            var templateType = TemplateOf(ctx, ctx.DefaultCard);
+            if (templateType == CardTemplateType.ProgressBased)
+                return ServiceResult<PosCustomerIikoStatusDto>.Fail("Möhür kartı üçün dəstəklənmir.");
+
+            var status = await BuildStatusAsync(ctx, ct);
+            var v = status.Venues.FirstOrDefault(x => x.Found && x.Error == null && x.IikoCustomerId != null
+                                                      && x.SelectedWalletId != null && x.IikoBalance != null);
+            if (v == null) return ServiceResult<PosCustomerIikoStatusDto>.Fail("Kassada müştəri/cüzdan tapılmadı.");
+
+            var ourBalance = ctx.DefaultCard.CurrentPoints;
+            if (Math.Abs(v.IikoBalance!.Value - dto.ExpectedIiko) > 0.001m || Math.Abs(ourBalance - dto.ExpectedWalvero) > 0.001m)
+                return new ServiceResult<PosCustomerIikoStatusDto>(false, status,
+                    $"Balans dəyişib: kassa {v.IikoBalance} (gözlənilən {dto.ExpectedIiko}), Walvero {ourBalance} (gözlənilən {dto.ExpectedWalvero}).");
+
+            var target = Math.Round(dto.Target, 2);
+            var iikoDiff = Math.Round(target - v.IikoBalance.Value, 2);
+            if (dto.DryRun)
+                return ServiceResult<PosCustomerIikoStatusDto>.Ok(status, $"DryRun: kassa {iikoDiff:+0.00;-0.00;0}, Walvero {target - ourBalance:+0.00;-0.00;0}");
+
+            var token = ctx.Tokens.GetValueOrDefault(v.IntegrationId);
+            if (string.IsNullOrEmpty(token)) return ServiceResult<PosCustomerIikoStatusDto>.Fail("Kassa token-i alınmadı.");
+            var orgId = Guid.Parse(v.OrganizationId);
+            if (iikoDiff != 0)
+            {
+                var ok = iikoDiff > 0
+                    ? await _iiko.TopUpWalletAsync(token, orgId, v.IikoCustomerId!.Value, v.SelectedWalletId!.Value, iikoDiff, ct)
+                    : await _iiko.ChargeOffWalletAsync(token, orgId, v.IikoCustomerId!.Value, v.SelectedWalletId!.Value, -iikoDiff, ct);
+                _logger.LogInformation("iiko set-balance: CustomerId={CustomerId}, Wallet={Wallet}, Diff={Diff}, Target={Target}, Reason={Reason}, Success={Success}",
+                    dto.CustomerId, v.SelectedWalletId, iikoDiff, target, dto.Reason, ok);
+                if (!ok) return new ServiceResult<PosCustomerIikoStatusDto>(false, status, "Kassa yazması alınmadı — Walvero-ya toxunulmadı.");
+            }
+
+            var program = await _db.Set<LoyaltyProgram>().AsNoTracking().Include(p => p.CardTemplate)
+                .FirstOrDefaultAsync(p => p.Id == ctx.DefaultCard.LoyaltyProgramId, ct);
+            await SetCardBalanceAsync(ctx.DefaultCard.Id, templateType, Math.Max(1, program?.CardTemplate?.TotalSteps ?? 10), target,
+                string.IsNullOrWhiteSpace(dto.Reason) ? "Balans düzəlişi (kassa ilə)" : dto.Reason!, v.BranchId, ct, dto.PushWallet);
+
+            _db.ChangeTracker.Clear();
+            var (fresh, _) = await LoadAsync(tenantId, dto.CustomerId, ctx.DefaultCard.Id, null, ct);
+            return ServiceResult<PosCustomerIikoStatusDto>.Ok(fresh != null ? await BuildStatusAsync(fresh, ct) : status, "OK");
+        }
+
         /// <summary>
         /// Kart balansını mütləq dəyərə qoyur (Adjusted tx + pass push). Möhür kartında invariant saxlanır:
         /// CurrentPoints = CompletedCycles × addım + CurrentSteps.
         /// </summary>
         private async Task SetCardBalanceAsync(int cardId, CardTemplateType templateType, int totalSteps, decimal target,
-            string description, int? branchId, CancellationToken ct)
+            string description, int? branchId, CancellationToken ct, bool pushWallet = true)
         {
             var card = await _uow.Repository<LoyaltyCard>().GetByIdAsync(cardId, ct);
             if (card == null) return;
@@ -448,6 +496,7 @@ namespace Loyalty.Business.Services.Implementations.Main
                 TimeZoneIdUsed = "UTC"
             });
             await _uow.CommitAsync(ct);
+            if (!pushWallet) return;
 
             try
             {

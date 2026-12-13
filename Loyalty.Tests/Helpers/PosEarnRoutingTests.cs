@@ -40,16 +40,17 @@ public class PosEarnRoutingTests
     }
 
     [Theory]
-    //                                   computeEarn walletPay mirrorWrites pushAfterEarn
-    [InlineData(PosEarnSource.Legacy,       true,      true,     true,        false)]
-    [InlineData(PosEarnSource.WalveroRules, true,      true,     false,       true)]
-    [InlineData(PosEarnSource.PosMirror,    false,     false,    true,        false)]
-    public void EarnSourceTable(PosEarnSource source, bool computeEarn, bool walletPay, bool mirrorWrites, bool pushAfterEarn)
+    //                                   computeEarn walletPay mirrorWrites pushAfterEarn pushWelcome
+    [InlineData(PosEarnSource.Legacy,       true,      true,     true,        false,        false)]
+    [InlineData(PosEarnSource.WalveroRules, true,      true,     false,       true,         true)]
+    [InlineData(PosEarnSource.PosMirror,    false,     false,    true,        false,        true)]
+    public void EarnSourceTable(PosEarnSource source, bool computeEarn, bool walletPay, bool mirrorWrites, bool pushAfterEarn, bool pushWelcome)
     {
         PosEarnRouting.ComputeOrderEarn(source).Should().Be(computeEarn);
         PosEarnRouting.ApplyOrderWalletPayment(source).Should().Be(walletPay);
         PosEarnRouting.MirrorWritesBalance(source).Should().Be(mirrorWrites);
         PosEarnRouting.PushBalanceAfterOrderEarn(source).Should().Be(pushAfterEarn);
+        PosEarnRouting.PushWelcomeBonusToPos(source).Should().Be(pushWelcome);
     }
 
     [Theory]
