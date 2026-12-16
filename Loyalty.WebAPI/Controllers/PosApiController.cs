@@ -12,8 +12,8 @@ namespace Loyalty.WebAPI.Controllers
     /// Walvero POS Loyalty API v1 — r_keeper/1C tipli kassalar üçün JSON API.
     /// Auth: <c>X-Api-Key</c> header = tenant inteqrasiyasının wallet token-i (Source "pos_api", DB-də yalnız hash).
     /// Xətalar: HTTP status + <c>{ "error": { "code", "message" } }</c>.
+    /// [ApiController] qəsdən yoxdur: avtomatik 400 ProblemDetails əvəzinə səhv JSON da {error} formatında qayıdır (Run → ModelState).
     /// </summary>
-    [ApiController]
     [Route("api/pos/v1")]
     [AllowAnonymous]
     [RequestSizeLimit(1_000_000)]
