@@ -12,5 +12,11 @@ namespace Loyalty.Business.Services.Abstractions.Main
         Task<string> GetCardInfoAsync(WalletWebhookResolvedContext context, string requestXml, CancellationToken ct = default);
 
         Task<string> ProcessTransactionsAsync(WalletWebhookResolvedContext context, string requestXml, CancellationToken ct = default);
+
+        /// <summary>
+        /// Kassa identifikatoru → tenant-ın aktiv kartı: Account (LoyaltyCard.Id) → kart nömrəsi/barkod → WalveroId → telefon → son N rəqəm.
+        /// POS Loyalty API (pos_api) da eyni axtarışı işlədir.
+        /// </summary>
+        Task<Loyalty.DataAccess.Entities.Main.LoyaltyCard?> FindActiveCardAsync(WalletWebhookResolvedContext context, string code, long account, CancellationToken ct = default);
     }
 }

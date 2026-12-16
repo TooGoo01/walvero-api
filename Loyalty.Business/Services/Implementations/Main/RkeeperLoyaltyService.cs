@@ -279,9 +279,10 @@ namespace Loyalty.Business.Services.Implementations.Main
         /// </summary>
         public static RkeeperCheckVersion ResolveCheckVersion(
             string baseOrderId, bool isReturn, decimal totalSum, decimal bonusPaid,
-            IEnumerable<(string OrderKey, decimal TotalSum, decimal WalletRedeem)> markers)
+            IEnumerable<(string OrderKey, decimal TotalSum, decimal WalletRedeem)> markers,
+            string source = Source)
         {
-            string prefix = $"{Source}:{baseOrderId}";
+            string prefix = $"{source}:{baseOrderId}";
             var closed = new Dictionary<int, (decimal TotalSum, decimal WalletRedeem)>();
             var returned = new HashSet<int>();
             foreach (var m in markers)
@@ -483,7 +484,7 @@ namespace Loyalty.Business.Services.Implementations.Main
         /// Kart axtarışı: Account (bizim qaytardığımız LoyaltyCard.Id) → CardNumber/Barkod → WalveroId → telefon → son N rəqəm.
         /// FarCards kartı Int64 kimi ötürür (öndəki sıfırlar itir) → rəqəmli identifikator lazımdır, WalveroId tövsiyə olunur.
         /// </summary>
-        private async Task<LoyaltyCard?> FindActiveCardAsync(WalletWebhookResolvedContext context, string code, long account, CancellationToken ct)
+        public async Task<LoyaltyCard?> FindActiveCardAsync(WalletWebhookResolvedContext context, string code, long account, CancellationToken ct = default)
         {
             code = (code ?? "").Trim();
 

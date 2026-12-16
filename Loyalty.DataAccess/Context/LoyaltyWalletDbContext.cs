@@ -74,6 +74,7 @@ namespace Loyalty.DataAccess.Context
         public DbSet<PosCustomerMapping> PosCustomerMappings { get; set; }
         public DbSet<IikoWebhookFailure> IikoWebhookFailures { get; set; }
         public DbSet<PosOrderMarker> PosOrderMarkers { get; set; }
+        public DbSet<PosBonusOtp> PosBonusOtps { get; set; }
 
         // Branches & Rooms
         public DbSet<Branch> Branches { get; set; }
@@ -686,6 +687,18 @@ namespace Loyalty.DataAccess.Context
                 // Idempotency: eyni sifariş hadisəsi iki dəfə emal olunmasın
                 entity.HasIndex(x => x.OrderKey).IsUnique();
                 entity.HasIndex(x => x.LoyaltyCardId);
+            });
+
+            modelBuilder.Entity<PosBonusOtp>(entity =>
+            {
+                entity.ToTable("PosBonusOtps");
+                entity.Property(x => x.OrderId).HasMaxLength(128).IsRequired();
+                entity.Property(x => x.CodeHash).HasMaxLength(64).IsRequired();
+                entity.Property(x => x.SentTo).HasMaxLength(32);
+                entity.Property(x => x.AuthorizationId).HasMaxLength(64);
+                entity.Property(x => x.Amount).HasPrecision(18, 2);
+                entity.HasIndex(x => new { x.TenantIntegrationId, x.OrderId });
+                entity.HasIndex(x => x.AuthorizationId).IsUnique().HasFilter("[AuthorizationId] IS NOT NULL");
             });
 
             modelBuilder.Entity<EkassaJsonAudit>(entity =>

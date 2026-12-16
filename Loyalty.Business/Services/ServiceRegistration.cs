@@ -180,6 +180,7 @@ namespace Loyalty.Business.Services
             services.AddScoped<IRewardCrudService, RewardCrudService>();
             services.AddScoped<IWalletWebhookService, WalletWebhookService>();
             services.AddScoped<IRkeeperLoyaltyService, RkeeperLoyaltyService>();
+            services.AddScoped<IPosApiService, PosApiService>();
             services.AddScoped<IMonyoPosApiClient, MonyoPosApiClient>();
             services.AddScoped<IIikoPosApiClient, IikoPosApiClient>();
             services.AddScoped<ICustomerSyncService, CustomerSyncService>();
