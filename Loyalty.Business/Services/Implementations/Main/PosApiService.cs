@@ -628,9 +628,11 @@ namespace Loyalty.Business.Services.Implementations.Main
         private static string BaseOrderId(WalletWebhookResolvedContext ctx, string orderId) => $"{ctx.TenantIntegrationId}:{orderId}";
         private static string ClosedKey(string versionOrderId) => $"{Source}:{versionOrderId}:OrderClosed";
 
+        public static bool IsCredit(PosPaymentDto p) => string.Equals(p.Type?.Trim(), "credit", StringComparison.OrdinalIgnoreCase);
+
         public static bool IsBonus(PosPaymentDto p) => string.Equals(p.Type?.Trim(), "bonus", StringComparison.OrdinalIgnoreCase);
 
-        private static readonly HashSet<string> PaymentTypes = new(StringComparer.OrdinalIgnoreCase) { "cash", "card", "bonus", "other" };
+        private static readonly HashSet<string> PaymentTypes = new(StringComparer.OrdinalIgnoreCase) { "cash", "card", "bonus", "other", "credit" };
 
         /// <summary>Close sorğusunun formal yoxlaması (saf funksiya — test olunur).</summary>
         public static PosApiResult<PosOrderCloseResponse>? ValidateClose(PosOrderCloseRequest r)
@@ -646,7 +648,7 @@ namespace Loyalty.Business.Services.Implementations.Main
             foreach (var p in r.Payments)
             {
                 if (string.IsNullOrWhiteSpace(p.Type) || !PaymentTypes.Contains(p.Type.Trim()))
-                    return Bad("payments[].type must be cash, card, bonus or other");
+                    return Bad("payments[].type must be cash, card, bonus, other or credit");
                 if (p.Amount < 0) return Bad("payments[].amount must not be negative");
             }
             if (r.Items != null && r.Items.Any(i => i.Amount < 0 || i.Quantity < 0))
@@ -695,7 +697,9 @@ namespace Loyalty.Business.Services.Implementations.Main
                     PaymentTypeId = p.Code?.Trim(),
                     PaymentTypeName = string.IsNullOrWhiteSpace(p.Name) ? (bonus ? "Walvero" : p.Type?.Trim()) : p.Name.Trim(),
                     Sum = p.Amount,
-                    Credential = bonus ? card.CardNumber : null
+                    Credential = bonus ? card.CardNumber : null,
+                    // Veresiye: sifarişin bu hissəsinə bonus düşmür
+                    ExcludeFromEarn = IsCredit(p)
                 });
             }
             return evt;

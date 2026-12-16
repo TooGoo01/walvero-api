@@ -207,6 +207,8 @@ namespace Loyalty.Business.Services.Abstractions.Main
         public decimal Sum { get; set; }
         public string? Credential { get; set; }
         public int? SearchScope { get; set; }
+        /// <summary>Bu ödəniş cashback/xal bazasına düşmür (POS API v1 "credit" — veresiye). Kassa plugin-ləri göndərmir.</summary>
+        public bool ExcludeFromEarn { get; set; }
     }
 
 }

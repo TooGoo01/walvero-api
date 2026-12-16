@@ -1,3 +1,4 @@
+using Loyalty.Business.Helpers;
 using FluentAssertions;
 using Loyalty.Business.Models.PosApi;
 using Loyalty.Business.Services.Implementations.Main;
@@ -121,6 +122,21 @@ public class PosApiTests
         evt.Payments.Single(p => p.PaymentTypeId == "1").Credential.Should().BeNull();
         evt.Items.Single().ProductId.Should().Be("00231");
         evt.Items.Single().CategoryId.Should().Be("DESSERT");
+    }
+
+    [Fact]
+    public void ValidateClose_accepts_credit_payment()
+        => PosApiService.ValidateClose(Close(Pay("card", 10), Pay("credit", 6))).Should().BeNull();
+
+    [Fact]
+    public void BuildOrderEvent_credit_payment_is_excluded_from_earn()
+    {
+        var card = new LoyaltyCard { Id = 1001, CardNumber = "789607890001" };
+        var evt = PosApiService.BuildOrderEvent(Close(Pay("card", 16), Pay("credit", 8)), card, "5:8F2C1A7E", isReturn: false);
+
+        evt.Payments.Single(p => p.Sum == 8m).ExcludeFromEarn.Should().BeTrue();
+        evt.Payments.Single(p => p.Sum == 16m).ExcludeFromEarn.Should().BeFalse();
+        PosPaymentRules.NonEarnSum(evt.Payments).Should().Be(8m);
     }
 
     [Fact]

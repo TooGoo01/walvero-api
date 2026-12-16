@@ -48,4 +48,18 @@ public class PosPaymentRulesTests
         PosPaymentRules.ComplimentSum(null).Should().Be(0m);
         PosPaymentRules.ComplimentSum(new List<IikoOrderPayment>()).Should().Be(0m);
     }
+
+    [Fact]
+    public void NonEarnSum_counts_compliment_and_credit_but_not_wallet_or_cash()
+    {
+        var payments = new List<IikoOrderPayment>
+        {
+            new() { PaymentTypeName = "Cash", Sum = 10m },
+            new() { PaymentTypeName = "Compliment", Sum = 3m },
+            new() { PaymentTypeName = "credit", Sum = 6m, ExcludeFromEarn = true },
+            new() { PaymentTypeName = "Walvero", Sum = 4m, Credential = "789607890001" },
+        };
+        PosPaymentRules.NonEarnSum(payments).Should().Be(9m);
+        PosPaymentRules.NonEarnSum(null).Should().Be(0m);
+    }
 }

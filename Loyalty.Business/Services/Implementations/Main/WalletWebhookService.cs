@@ -1161,8 +1161,8 @@ namespace Loyalty.Business.Services.Implementations.Main
                 .Where(p => !string.IsNullOrWhiteSpace(p.Credential))
                 .Sum(p => p.Sum);
 
-            // Compliment (pulsuz, müəssisə hesabına) ödənişi cashback/xal bazasına düşmür.
-            decimal complimentSum = PosPaymentRules.ComplimentSum(request.Payments);
+            // Compliment (pulsuz, müəssisə hesabına) və POS API "credit" (veresiye) ödənişi cashback/xal bazasına düşmür.
+            decimal complimentSum = PosPaymentRules.NonEarnSum(request.Payments);
             decimal nonEarnPaid = walletRedeemSum + complimentSum;
             bool fullyComplimentary = complimentSum > 0m && complimentSum >= request.TotalSum;
 
@@ -1189,7 +1189,7 @@ namespace Loyalty.Business.Services.Implementations.Main
 
             if (complimentSum > 0m)
                 _logger.LogInformation(
-                    "iiko OrderClosed: compliment payment excluded from earn. OrderId={OrderId} TotalSum={TotalSum} ComplimentSum={ComplimentSum} EarnBase={EarnBase}",
+                    "iiko OrderClosed: compliment/credit payment excluded from earn. OrderId={OrderId} TotalSum={TotalSum} ComplimentSum={ComplimentSum} EarnBase={EarnBase}",
                     request.OrderId, request.TotalSum, complimentSum, earnBase);
 
             // === Bonus istisnaları (super admin, PosEarnExclusions) ===

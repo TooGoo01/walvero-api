@@ -31,6 +31,15 @@ namespace Loyalty.Business.Helpers
                 .Sum(p => Math.Max(0m, p.Sum));
 
         /// <summary>
+        /// Qazanc bazasından çıxan ödənişlərin cəmi: Compliment + açıq işarələnmiş (ExcludeFromEarn, məs. POS API "credit").
+        /// Walvero cüzdan ödənişi (Credential dolu) burada sayılmır — o ayrıca çıxılır.
+        /// </summary>
+        public static decimal NonEarnSum(IEnumerable<IikoOrderPayment>? payments)
+            => (payments ?? Enumerable.Empty<IikoOrderPayment>())
+                .Where(p => string.IsNullOrWhiteSpace(p.Credential) && (p.ExcludeFromEarn || IsCompliment(p.PaymentTypeName)))
+                .Sum(p => Math.Max(0m, p.Sum));
+
+        /// <summary>
         /// Bonussuz sifariş qaydaları: sifarişdə qaydadakı ödəniş və ya endirim növü varsa bütün sifariş bonussuzdur
         /// (qismən ödənişdə belə — "tam nağd / kartla ödənilmiş" şərti). Qaytarır: uyğun gələn qaydanın təsviri, yoxdursa null.
         /// Uyğunluq identifikatora görədir; qaydada identifikator boşdursa ada görə (tam uyğunluq, registrsiz).
