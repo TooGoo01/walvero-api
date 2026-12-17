@@ -174,7 +174,9 @@ namespace Loyalty.Business.Services.Implementations.Main
                 p.EditDate = now;
             }
 
-            string code = string.Equals(phone, ReviewPhone, StringComparison.Ordinal) ? ReviewCode : _otpGenerator.GenerateNumeric(OtpLength);
+            // Test/review nömrəsi: sabit kod, heç nə göndərilmir (SMS provayderi saxta nömrəni rədd edir → 503 olardı)
+            bool isReviewPhone = string.Equals(phone, ReviewPhone, StringComparison.Ordinal);
+            string code = isReviewPhone ? ReviewCode : _otpGenerator.GenerateNumeric(OtpLength);
             var otp = new PosBonusOtp
             {
                 TenantId = ctx.TenantId,
@@ -195,7 +197,9 @@ namespace Loyalty.Business.Services.Implementations.Main
             _db.PosBonusOtps.Add(otp);
             await _db.SaveChangesAsync(ct);
 
-            var channels = await DeliverOtpAsync(ctx, customer!, phone, code, request.BonusAmount, otp.Id, ct);
+            var channels = isReviewPhone
+                ? new List<string> { "test" }
+                : await DeliverOtpAsync(ctx, customer!, phone, code, request.BonusAmount, otp.Id, ct);
             if (channels.Count == 0)
             {
                 otp.Status = PosBonusOtpStatus.Cancelled;
