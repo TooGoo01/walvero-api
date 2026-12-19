@@ -139,7 +139,12 @@ namespace Loyalty.Business.Services.Implementations.Main
                         AnnouncementAz = tenant.Branding.AnnouncementAz,
                         AnnouncementEn = tenant.Branding.AnnouncementEn,
                         AnnouncementRu = tenant.Branding.AnnouncementRu,
-                        AnnouncementFontSize = tenant.Branding.AnnouncementFontSize
+                        AnnouncementFontSize = tenant.Branding.AnnouncementFontSize,
+                        FestiveSnow = tenant.Branding.FestiveSnow,
+                        FestiveBaubles = tenant.Branding.FestiveBaubles,
+                        FestivePlaque = tenant.Branding.FestivePlaque,
+                        FestiveMusic = tenant.Branding.FestiveMusic,
+                        FestiveMusicUrl = tenant.Branding.FestiveMusicUrl
                     }
                     : null
             };
@@ -243,7 +248,12 @@ namespace Loyalty.Business.Services.Implementations.Main
                         AnnouncementAz = tenant.Branding.AnnouncementAz,
                         AnnouncementEn = tenant.Branding.AnnouncementEn,
                         AnnouncementRu = tenant.Branding.AnnouncementRu,
-                        AnnouncementFontSize = tenant.Branding.AnnouncementFontSize
+                        AnnouncementFontSize = tenant.Branding.AnnouncementFontSize,
+                        FestiveSnow = tenant.Branding.FestiveSnow,
+                        FestiveBaubles = tenant.Branding.FestiveBaubles,
+                        FestivePlaque = tenant.Branding.FestivePlaque,
+                        FestiveMusic = tenant.Branding.FestiveMusic,
+                        FestiveMusicUrl = tenant.Branding.FestiveMusicUrl
                     }
                     : null,
                 Location = tenant.TenantLocation != null

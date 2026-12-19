@@ -51,6 +51,16 @@ namespace Loyalty.Business.Services.Implementations.Main
         {
            
 
+            // 1) Musiqi faylını heç nə yükləmədən/yazmadan əvvəl yoxla
+            if (dto.UpdateFestive && dto.FestiveMusicFile is { Length: > 0 })
+            {
+                var musicExt = Path.GetExtension(dto.FestiveMusicFile.FileName).ToLowerInvariant();
+                if (!FestiveMusicContentTypes.ContainsKey(musicExt))
+                    return new ServiceResult(false, "Musiqi faylı yalnız .mp3, .m4a və ya .ogg ola bilər.");
+                if (dto.FestiveMusicFile.Length > MaxFestiveMusicBytes)
+                    return new ServiceResult(false, "Musiqi faylı 10 MB-dan böyük ola bilməz.");
+            }
+
             // 2) Mövcud branding
             var branding = await _repo.GetByTenantIdAsync(dto.TenantId, ct) ?? new TenantBranding { TenantId = dto.TenantId };
 
@@ -130,6 +140,39 @@ namespace Loyalty.Business.Services.Implementations.Main
                     : null;
             }
 
+            if (dto.UpdateFestive)
+            {
+                if (dto.FestiveMusicFile is { Length: > 0 })
+                {
+                    // Uzantı və ölçü metodun əvvəlində yoxlanılıb.
+                    var ext = Path.GetExtension(dto.FestiveMusicFile.FileName).ToLowerInvariant();
+                    var audioContentType = FestiveMusicContentTypes[ext];
+
+                    await DeleteFestiveMusicBlobAsync(container, branding.FestiveMusicUrl);
+
+                    // Fayl adı və content-type klientdən götürülmür — uzantıya görə təyin olunur.
+                    using var audioStream = dto.FestiveMusicFile.OpenReadStream();
+                    var audioFile = new FormFile(audioStream, 0, dto.FestiveMusicFile.Length, "FestiveMusicFile",
+                        $"festive-music-{Random.Shared.Next(1000, 9999)}{ext}")
+                    {
+                        Headers = new HeaderDictionary(),
+                        ContentType = audioContentType
+                    };
+                    var uploaded = await _storage.UploadFileAsync(container, new[] { audioFile });
+                    branding.FestiveMusicUrl = EnsureRelative(uploaded.First().pathOrContainerName);
+                }
+                else if (dto.RemoveFestiveMusic)
+                {
+                    await DeleteFestiveMusicBlobAsync(container, branding.FestiveMusicUrl);
+                    branding.FestiveMusicUrl = null;
+                }
+
+                branding.FestiveSnow = dto.FestiveSnow;
+                branding.FestiveBaubles = dto.FestiveBaubles;
+                branding.FestivePlaque = dto.FestivePlaque;
+                branding.FestiveMusic = dto.FestiveMusic;
+            }
+
             // 6) Yadda saxla
             if (branding.Id == 0) await _unitOfWork.Repository<TenantBranding>().AddAsync(branding);
             else _repo.Update(branding);
@@ -154,9 +197,30 @@ namespace Loyalty.Business.Services.Implementations.Main
                 AnnouncementAz = branding.AnnouncementAz,
                 AnnouncementEn = branding.AnnouncementEn,
                 AnnouncementRu = branding.AnnouncementRu,
-                AnnouncementFontSize = branding.AnnouncementFontSize
+                AnnouncementFontSize = branding.AnnouncementFontSize,
+                FestiveSnow = branding.FestiveSnow,
+                FestiveBaubles = branding.FestiveBaubles,
+                FestivePlaque = branding.FestivePlaque,
+                FestiveMusic = branding.FestiveMusic,
+                FestiveMusicUrl = branding.FestiveMusicUrl
             };
             return new ServiceResult(true,br);
+        }
+
+        private const long MaxFestiveMusicBytes = 10 * 1024 * 1024;
+
+        private static readonly Dictionary<string, string> FestiveMusicContentTypes = new()
+        {
+            [".mp3"] = "audio/mpeg",
+            [".m4a"] = "audio/mp4",
+            [".ogg"] = "audio/ogg"
+        };
+
+        private async Task DeleteFestiveMusicBlobAsync(string container, string? url)
+        {
+            var name = GetFileNameSafe(url);
+            if (string.IsNullOrEmpty(name)) return;
+            try { await _storage.DeleteAsync(container, name); } catch { }
         }
         private async Task<string> UploadAsWebp(string container, string prefix, IFormFile file)
         {

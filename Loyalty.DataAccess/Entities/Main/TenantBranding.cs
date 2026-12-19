@@ -39,6 +39,13 @@ namespace Loyalty.DataAccess.Entities.Main
         public string? AnnouncementRu { get; set; }
         public int? AnnouncementFontSize { get; set; }           // px 10-40, null = default
 
+        // Bayram effektləri — public menyuda (tenant səviyyəsi, bütün filiallar)
+        public bool FestiveSnow { get; set; }
+        public bool FestiveBaubles { get; set; }
+        public bool FestivePlaque { get; set; }
+        public bool FestiveMusic { get; set; }
+        public string? FestiveMusicUrl { get; set; }             // yüklənmiş audio; null → menu-app default treki
+
         // Navigation Property
         public Tenant Tenant { get; set; } = null!;
     }

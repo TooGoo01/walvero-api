@@ -4526,6 +4526,21 @@ namespace Loyalty.DataAccess.Migrations
                     b.Property<int?>("EditUserId")
                         .HasColumnType("int");
 
+                    b.Property<bool>("FestiveBaubles")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("FestiveMusic")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("FestiveMusicUrl")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<bool>("FestivePlaque")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("FestiveSnow")
+                        .HasColumnType("bit");
+
                     b.Property<string>("IconUrl")
                         .HasColumnType("nvarchar(max)");
 

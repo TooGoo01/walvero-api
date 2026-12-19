@@ -31,5 +31,15 @@ namespace Loyalty.Business.Dtos.Post.Main
             public string? AnnouncementEn { get; set; }
             public string? AnnouncementRu { get; set; }
             public int? AnnouncementFontSize { get; set; }
+
+            // Bayram effektləri yalnız bu flag true olanda yazılır ki,
+            // bu sahələri göndərməyən klientlər (walvero-nextjs) onları sıfırlamasın.
+            public bool UpdateFestive { get; set; }
+            public bool FestiveSnow { get; set; }
+            public bool FestiveBaubles { get; set; }
+            public bool FestivePlaque { get; set; }
+            public bool FestiveMusic { get; set; }
+            public IFormFile? FestiveMusicFile { get; set; }
+            public bool RemoveFestiveMusic { get; set; }
         }
 }

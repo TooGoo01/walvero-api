@@ -110,6 +110,9 @@ namespace Loyalty.Business.Services.Implementations.Storage
                 ".mp4" => "video/mp4",
                 ".webm" => "video/webm",
                 ".mov" => "video/quicktime",
+                ".mp3" => "audio/mpeg",
+                ".m4a" => "audio/mp4",
+                ".ogg" => "audio/ogg",
                 ".pdf" => "application/pdf",
                 _ => "application/octet-stream"
             };

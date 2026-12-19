@@ -89,6 +89,11 @@ namespace Loyalty.Business.Dtos.Get.Main
         public string? AnnouncementEn { get; set; }
         public string? AnnouncementRu { get; set; }
         public int? AnnouncementFontSize { get; set; }
+        public bool FestiveSnow { get; set; }
+        public bool FestiveBaubles { get; set; }
+        public bool FestivePlaque { get; set; }
+        public bool FestiveMusic { get; set; }
+        public string? FestiveMusicUrl { get; set; }
     }
 
     /// <summary>
