@@ -2073,6 +2073,14 @@ namespace Loyalty.DataAccess.Migrations
                         .HasMaxLength(64)
                         .HasColumnType("nvarchar(64)");
 
+                    b.Property<string>("PosStampExternalProgramId")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<string>("PosStampWalletId")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
                     b.Property<string>("PosWalletId")
                         .HasMaxLength(64)
                         .HasColumnType("nvarchar(64)");

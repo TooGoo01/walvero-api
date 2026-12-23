@@ -531,6 +531,11 @@ namespace Loyalty.Business.Services.Implementations.Main
             if (!string.IsNullOrWhiteSpace(target.IikoProgramId)
                 && !string.Equals(target.IikoProgramId, programId, StringComparison.OrdinalIgnoreCase))
                 await TryEnrollIikoCustomerInProgramAsync(target.IikoProgramId, accessToken, orgId, result.Id, customer.Id, ct);
+            // "Cashback + Möhür": möhür cüzdanının iiko proqramı (PAUL «Coffee Stamp») — kassa möhürü bu cüzdana yazır
+            if (!string.IsNullOrWhiteSpace(target.StampProgramId)
+                && !string.Equals(target.StampProgramId, programId, StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(target.StampProgramId, target.IikoProgramId, StringComparison.OrdinalIgnoreCase))
+                await TryEnrollIikoCustomerInProgramAsync(target.StampProgramId, accessToken, orgId, result.Id, customer.Id, ct);
 
             // Ambassador qonaq kateqoriyası
             if (customer.IsAmbassador && Guid.TryParse(ambassadorCategoryId, out var ambCategory))
@@ -682,20 +687,24 @@ namespace Loyalty.Business.Services.Implementations.Main
             return allOk;
         }
 
-        /// <summary>Müştərinin aktiv kartının proqramına bağlı iiko cüzdanı + iiko proqramı (null = bugünkü davranış).</summary>
-        private async Task<(string? WalletId, string? IikoProgramId)> GetWalletTargetAsync(int tenantId, int customerId, CancellationToken ct)
+        /// <summary>
+        /// Müştərinin aktiv kartının proqramına bağlı iiko cüzdanı + iiko proqramı (null = bugünkü davranış).
+        /// StampProgramId — "Cashback + Möhür" kartının möhür cüzdanının iiko proqramı (müştəri ona da yazılır ki, kassa möhür yığa bilsin).
+        /// </summary>
+        private async Task<(string? WalletId, string? IikoProgramId, string? StampWalletId, string? StampProgramId)> GetWalletTargetAsync(
+            int tenantId, int customerId, CancellationToken ct)
         {
             var programId = await _db.Set<LoyaltyCard>().AsNoTracking()
                 .Where(c => c.TenantId == tenantId && c.CustomerId == customerId && c.IsActive)
                 .OrderByDescending(c => c.Id)
                 .Select(c => (int?)c.LoyaltyProgramId)
                 .FirstOrDefaultAsync(ct);
-            if (programId == null) return (null, null);
+            if (programId == null) return (null, null, null, null);
             var p = await _db.Set<LoyaltyProgram>().AsNoTracking()
                 .Where(x => x.Id == programId.Value)
-                .Select(x => new { x.PosWalletId, x.PosExternalProgramId })
+                .Select(x => new { x.PosWalletId, x.PosExternalProgramId, x.PosStampWalletId, x.PosStampExternalProgramId })
                 .FirstOrDefaultAsync(ct);
-            return (p?.PosWalletId, p?.PosExternalProgramId);
+            return (p?.PosWalletId, p?.PosExternalProgramId, p?.PosStampWalletId, p?.PosStampExternalProgramId);
         }
 
         public async Task<bool> SyncAmbassadorCategoryAsync(int tenantId, int customerId, bool isAmbassador, CancellationToken ct = default)
@@ -825,7 +834,7 @@ namespace Loyalty.Business.Services.Implementations.Main
 
         /// <summary>Bir iiko org-da müştərinin wallet balansını currentPoints-ə uyğunlaşdır (diff topup). Qaytarır: uğur (fərq yoxdursa true; wallet tapılmasa false).</summary>
         private async Task<bool> TopUpIikoBalanceAsync(string accessToken, Guid orgId, PosCustomerMapping mapping, string cardTrack, decimal currentPoints, int customerId,
-            (string? WalletId, string? IikoProgramId) target, CancellationToken ct)
+            (string? WalletId, string? IikoProgramId, string? StampWalletId, string? StampProgramId) target, CancellationToken ct)
         {
             // Telefonla bağlanmış qonağın köhnə balansı hələ Walvero-ya yazılmayıb — push etsək iiko-dakı X chargeoff olunar
             if (IikoLegacyBalance.IsPending(mapping.LegacyBalance, mapping.LegacyImportedAt))
@@ -846,6 +855,12 @@ namespace Loyalty.Business.Services.Implementations.Main
 
             // Proqramın cüzdanı (PosWalletId; pims: Cashback vs Ambassador) — təyin edilməyibsə birinci (bugünkü davranış)
             var wallets = (customerInfo?.WalletBalances ?? new List<IikoWalletBalance>()).Select(w => (w.Id, w.Balance)).ToList();
+
+            // Möhür cüzdanı (PosStampWalletId) müştəridə yoxdursa → iiko proqramına yaz ki, kassa möhür yığa bilsin (balans push edilmir)
+            if (iikoCustomerId != Guid.Empty && Guid.TryParse(target.StampWalletId, out var stampWalletId)
+                && !string.IsNullOrWhiteSpace(target.StampProgramId) && wallets.All(w => w.Id != stampWalletId))
+                await TryEnrollIikoCustomerInProgramAsync(target.StampProgramId, accessToken, orgId, iikoCustomerId, customerId, ct);
+
             var pick = Helpers.IikoWalletSelection.Pick(wallets, target.WalletId);
             if (pick.Outcome == Helpers.IikoWalletSelection.Outcome.PreferredMissing
                 && iikoCustomerId != Guid.Empty && !string.IsNullOrWhiteSpace(target.IikoProgramId))

@@ -366,6 +366,12 @@ namespace Loyalty.Business.Services.Implementations.Main
                 case "PosExternalProgramId":
                     prog.PosExternalProgramId = string.IsNullOrWhiteSpace(value) ? null : value;
                     break;
+                case "PosStampWalletId":
+                    prog.PosStampWalletId = string.IsNullOrWhiteSpace(value) ? null : value;
+                    break;
+                case "PosStampExternalProgramId":
+                    prog.PosStampExternalProgramId = string.IsNullOrWhiteSpace(value) ? null : value;
+                    break;
             }
         }
 
@@ -383,8 +389,10 @@ namespace Loyalty.Business.Services.Implementations.Main
                 .Select(p => new
                 {
                     p.Id, p.ProgramName, p.Audience, p.PosEarnSource, p.PosWalletId, p.PosExternalProgramId,
+                    p.PosStampWalletId, p.PosStampExternalProgramId,
                     TemplateType = p.CardTemplate != null ? (CardTemplateType?)p.CardTemplate.TemplateType : null,
                     RewardAsPoints = p.CardTemplate != null && p.CardTemplate.RewardAsPoints,
+                    StampsWithCashback = p.CardTemplate != null && p.CardTemplate.StampsWithCashback,
                     BronzePercent = p.CardTemplate != null ? p.CardTemplate.BronzePercent : null,
                     Currency = p.CardTemplate != null ? p.CardTemplate.Currency : null,
                     TotalSteps = p.CardTemplate != null ? (int?)p.CardTemplate.TotalSteps : null
@@ -439,6 +447,10 @@ namespace Loyalty.Business.Services.Implementations.Main
                     PosEarnSource = p.PosEarnSource,
                     PosWalletId = p.PosWalletId,
                     PosExternalProgramId = p.PosExternalProgramId,
+                    PosStampWalletId = p.PosStampWalletId,
+                    PosStampExternalProgramId = p.PosStampExternalProgramId,
+                    // CardTemplate.HasSeparateStamps: möhür sayğacı pul balansından ayrıdır ("Cashback + Möhür")
+                    HasSeparateStamps = p.StampsWithCashback && !p.RewardAsPoints && p.TemplateType != CardTemplateType.ProgressBased,
                     BronzePercent = p.BronzePercent,
                     Currency = p.Currency,
                     TotalSteps = p.TotalSteps

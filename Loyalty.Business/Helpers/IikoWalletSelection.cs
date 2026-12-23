@@ -38,5 +38,28 @@ namespace Loyalty.Business.Helpers
         public static bool MirrorAppliesToCard(string? programWalletId, string? transactionWalletId)
             => string.IsNullOrWhiteSpace(programWalletId)
                || string.Equals(programWalletId.Trim(), transactionWalletId?.Trim(), StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>iiko cüzdan güzgüsü kartın hansı sayğacına yazır.</summary>
+        public enum MirrorRole
+        {
+            /// <summary>Başqa cüzdan — balans dəyişmir (yalnız marker).</summary>
+            None,
+            /// <summary>Pul / xal balansı (CurrentPoints).</summary>
+            Balance,
+            /// <summary>"Cashback + Möhür" kartının möhür sayğacı (CompletedCycles / CurrentSteps).</summary>
+            Stamps
+        }
+
+        /// <summary>
+        /// Tranzaksiyanın cüzdanı proqramın möhür cüzdanıdırsa (PAUL: «Coffee Stamp») → möhür; əks halda bugünkü qayda
+        /// (<see cref="MirrorAppliesToCard"/>). Möhür cüzdanı pul cüzdanından üstündür: eyni GUID hər ikisinə yazılıbsa möhür sayılır.
+        /// </summary>
+        public static MirrorRole RoleFor(string? programWalletId, string? stampWalletId, string? transactionWalletId)
+        {
+            if (!string.IsNullOrWhiteSpace(stampWalletId)
+                && string.Equals(stampWalletId.Trim(), transactionWalletId?.Trim(), StringComparison.OrdinalIgnoreCase))
+                return MirrorRole.Stamps;
+            return MirrorAppliesToCard(programWalletId, transactionWalletId) ? MirrorRole.Balance : MirrorRole.None;
+        }
     }
 }

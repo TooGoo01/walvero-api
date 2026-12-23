@@ -48,4 +48,20 @@ public class IikoWalletSelectionTests
     [InlineData("7dd50000-64fa-c2b3-6e83-08df2c4fda0c", null, false)]
     public void MirrorAppliesToCard(string? programWallet, string? txWallet, bool expected)
         => IikoWalletSelection.MirrorAppliesToCard(programWallet, txWallet).Should().Be(expected);
+
+    private const string PaulCashback = "e57e0000-26fe-9611-5eeb-08df4fc8e996";
+    private const string PaulStamp = "e57e0000-26fe-9611-c1be-08df4fc8ffd0";
+
+    /// <summary>PAUL: «Cashback» cüzdanı pul balansına, «Coffee Stamp» cüzdanı möhürlərə; üçüncü cüzdan heç nəyə.</summary>
+    [Theory]
+    [InlineData(PaulCashback, PaulStamp, PaulCashback, IikoWalletSelection.MirrorRole.Balance)]
+    [InlineData(PaulCashback, PaulStamp, "E57E0000-26FE-9611-C1BE-08DF4FC8FFD0", IikoWalletSelection.MirrorRole.Stamps)]
+    [InlineData(PaulCashback, PaulStamp, "03bf0000-6bec-ac1f-06e7-08de7b37c10a", IikoWalletSelection.MirrorRole.None)]   // Menecer Meal
+    [InlineData(PaulCashback, null, PaulStamp, IikoWalletSelection.MirrorRole.None)]                                     // möhür cüzdanı seçilməyib
+    [InlineData(null, PaulStamp, PaulStamp, IikoWalletSelection.MirrorRole.Stamps)]                                       // pul cüzdanı seçilməyib, möhür seçilib
+    [InlineData(null, PaulStamp, PaulCashback, IikoWalletSelection.MirrorRole.Balance)]                                   // bugünkü: hamısı balansa
+    [InlineData(null, null, PaulCashback, IikoWalletSelection.MirrorRole.Balance)]
+    [InlineData(PaulCashback, PaulStamp, null, IikoWalletSelection.MirrorRole.None)]
+    public void RoleFor(string? programWallet, string? stampWallet, string? txWallet, IikoWalletSelection.MirrorRole expected)
+        => IikoWalletSelection.RoleFor(programWallet, stampWallet, txWallet).Should().Be(expected);
 }

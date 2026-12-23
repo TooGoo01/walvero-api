@@ -379,6 +379,8 @@ namespace Loyalty.DataAccess.Context
                 entity.Property(lp => lp.PosEarnSource).HasConversion<int>();
                 entity.Property(lp => lp.PosWalletId).HasMaxLength(64);
                 entity.Property(lp => lp.PosExternalProgramId).HasMaxLength(64);
+                entity.Property(lp => lp.PosStampWalletId).HasMaxLength(64);
+                entity.Property(lp => lp.PosStampExternalProgramId).HasMaxLength(64);
                 // FK indeksi ayrıca saxlanır — aşağıdakı filtrli indeks bütün sətirləri əhatə etmir
                 entity.HasIndex(lp => lp.TenantId);
                 // Tenant başına ən çox bir aktiv Ambassador proqramı

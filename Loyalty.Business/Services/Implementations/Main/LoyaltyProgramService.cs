@@ -68,7 +68,8 @@ namespace Loyalty.Business.Services.Implementations.Main
 
             if (dto.StepsPerOrder is < 0 or > 100)
                 return new ServiceResult(false, "StepsPerOrder 0..100 olmalıdır.");
-            if (!IsGuidOrEmpty(dto.PosWalletId) || !IsGuidOrEmpty(dto.PosExternalProgramId))
+            if (!IsGuidOrEmpty(dto.PosWalletId) || !IsGuidOrEmpty(dto.PosExternalProgramId)
+                || !IsGuidOrEmpty(dto.PosStampWalletId) || !IsGuidOrEmpty(dto.PosStampExternalProgramId))
                 return new ServiceResult(false, "iiko cüzdanı / proqramı GUID olmalıdır.");
 
             // --- HappyHours validation (bütün program tipləri üçün — override-all) ---
@@ -131,6 +132,8 @@ namespace Loyalty.Business.Services.Implementations.Main
                 if (dto.StepsPerOrder.HasValue) existingProgram.StepsPerOrder = dto.StepsPerOrder.Value > 0 ? dto.StepsPerOrder.Value : null;
                 if (dto.PosWalletId != null) existingProgram.PosWalletId = NullIfEmpty(dto.PosWalletId);
                 if (dto.PosExternalProgramId != null) existingProgram.PosExternalProgramId = NullIfEmpty(dto.PosExternalProgramId);
+                if (dto.PosStampWalletId != null) existingProgram.PosStampWalletId = NullIfEmpty(dto.PosStampWalletId);
+                if (dto.PosStampExternalProgramId != null) existingProgram.PosStampExternalProgramId = NullIfEmpty(dto.PosStampExternalProgramId);
 
                 // Update entity in the database
                 _unitOfWork.Repository<LoyaltyProgram>().Update(existingProgram);
@@ -208,7 +211,9 @@ namespace Loyalty.Business.Services.Implementations.Main
                     PosEarnSource = dto.PosEarnSource ?? PosEarnSource.Legacy,
                     StepsPerOrder = dto.StepsPerOrder is > 0 ? dto.StepsPerOrder : null,
                     PosWalletId = NullIfEmpty(dto.PosWalletId),
-                    PosExternalProgramId = NullIfEmpty(dto.PosExternalProgramId)
+                    PosExternalProgramId = NullIfEmpty(dto.PosExternalProgramId),
+                    PosStampWalletId = NullIfEmpty(dto.PosStampWalletId),
+                    PosStampExternalProgramId = NullIfEmpty(dto.PosStampExternalProgramId)
                 };
 
                 await _unitOfWork.Repository<LoyaltyProgram>().AddAsync(entity);
@@ -276,7 +281,8 @@ namespace Loyalty.Business.Services.Implementations.Main
                 return new ServiceResult(false, "Bu proqram sizin tenant-a aid deyil.");
             if (dto.StepsPerOrder is < 0 or > 100)
                 return new ServiceResult(false, "StepsPerOrder 0..100 olmalıdır.");
-            if (!IsGuidOrEmpty(dto.PosWalletId) || !IsGuidOrEmpty(dto.PosExternalProgramId))
+            if (!IsGuidOrEmpty(dto.PosWalletId) || !IsGuidOrEmpty(dto.PosExternalProgramId)
+                || !IsGuidOrEmpty(dto.PosStampWalletId) || !IsGuidOrEmpty(dto.PosStampExternalProgramId))
                 return new ServiceResult(false, "iiko cüzdanı / proqramı GUID olmalıdır.");
             if (dto.PosEarnSource.HasValue && !Enum.IsDefined(typeof(PosEarnSource), dto.PosEarnSource.Value))
                 return new ServiceResult(false, "Qazanc mənbəyi düzgün deyil.");
@@ -285,6 +291,8 @@ namespace Loyalty.Business.Services.Implementations.Main
             if (dto.StepsPerOrder.HasValue) program.StepsPerOrder = dto.StepsPerOrder.Value > 0 ? dto.StepsPerOrder.Value : null;
             if (dto.PosWalletId != null) program.PosWalletId = NullIfEmpty(dto.PosWalletId);
             if (dto.PosExternalProgramId != null) program.PosExternalProgramId = NullIfEmpty(dto.PosExternalProgramId);
+            if (dto.PosStampWalletId != null) program.PosStampWalletId = NullIfEmpty(dto.PosStampWalletId);
+            if (dto.PosStampExternalProgramId != null) program.PosStampExternalProgramId = NullIfEmpty(dto.PosStampExternalProgramId);
 
             _unitOfWork.Repository<LoyaltyProgram>().Update(program);
             _unitOfWork.Commit();
@@ -294,7 +302,9 @@ namespace Loyalty.Business.Services.Implementations.Main
                 program.PosEarnSource,
                 program.StepsPerOrder,
                 program.PosWalletId,
-                program.PosExternalProgramId
+                program.PosExternalProgramId,
+                program.PosStampWalletId,
+                program.PosStampExternalProgramId
             });
         }
 

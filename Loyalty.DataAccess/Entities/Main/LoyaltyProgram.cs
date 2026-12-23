@@ -65,6 +65,13 @@ namespace Loyalty.DataAccess.Entities.Main
         public string? PosWalletId { get; set; }
         public string? PosExternalProgramId { get; set; }
 
+        // "Cashback + Möhür" kartında möhür sayğacının iiko cüzdanı (GUID) — kassa möhürü ayrı cüzdanda vahidlə saxlayırsa
+        // (PAUL: «Cashback» + «Coffee Stamp»). Güzgü (iiko_webhook) bu cüzdanın balansını kartın möhürlərinə yazır, pul balansına
+        // toxunmur. PosStampExternalProgramId — həmin cüzdanın iiko proqramı (müştəri ona da yazılır ki, cüzdan yaransın).
+        // null = möhür cüzdanı yoxdur (bugünkü davranış). Yalnız CardTemplate.HasSeparateStamps kartında mənalıdır.
+        public string? PosStampWalletId { get; set; }
+        public string? PosStampExternalProgramId { get; set; }
+
         // Navigation Properties
         public Tenant Tenant { get; set; } = null!;
         public ICollection<LoyaltyCard> LoyaltyCards { get; set; } = new List<LoyaltyCard>();

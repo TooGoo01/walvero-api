@@ -45,6 +45,8 @@ namespace Loyalty.Business.Dtos.Get.Main
         public int? StepsPerOrder { get; set; }
         public string? PosWalletId { get; set; }
         public string? PosExternalProgramId { get; set; }
+        public string? PosStampWalletId { get; set; }
+        public string? PosStampExternalProgramId { get; set; }
 
         public GetCardTemplateDto? CardTemplate { get; set; }
     }

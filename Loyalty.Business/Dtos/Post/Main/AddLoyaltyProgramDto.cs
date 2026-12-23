@@ -42,6 +42,9 @@ namespace Loyalty.Business.Dtos.Post.Main
         // iiko cüzdanı / onun iiko proqramı (GUID). null = dəyişmə; "" = sil
         public string? PosWalletId { get; set; }
         public string? PosExternalProgramId { get; set; }
+        // "Cashback + Möhür" kartı: möhür sayğacının iiko cüzdanı / proqramı (GUID). null = dəyişmə; "" = sil
+        public string? PosStampWalletId { get; set; }
+        public string? PosStampExternalProgramId { get; set; }
     }
 
     /// <summary>Proqramın POS (iiko) bağlantısı — tenant admin öz proqramı üçün dəyişir. null sahə = dəyişmə.</summary>
@@ -64,5 +67,9 @@ namespace Loyalty.Business.Dtos.Post.Main
         public string? PosWalletId { get; set; }
         /// <summary>"" = sil</summary>
         public string? PosExternalProgramId { get; set; }
+        /// <summary>"Cashback + Möhür" kartı: möhür cüzdanı (GUID). "" = sil</summary>
+        public string? PosStampWalletId { get; set; }
+        /// <summary>Möhür cüzdanının iiko proqramı (GUID). "" = sil</summary>
+        public string? PosStampExternalProgramId { get; set; }
     }
 }

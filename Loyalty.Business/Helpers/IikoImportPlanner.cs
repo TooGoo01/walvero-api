@@ -47,6 +47,11 @@ namespace Loyalty.Business.Helpers
         public PosEarnSource PosEarnSource { get; set; }
         public string? PosWalletId { get; set; }
         public string? PosExternalProgramId { get; set; }
+        /// <summary>"Cashback + Möhür" kartının möhür cüzdanı / onun iiko proqramı.</summary>
+        public string? PosStampWalletId { get; set; }
+        public string? PosStampExternalProgramId { get; set; }
+        /// <summary>CardTemplate.HasSeparateStamps — pul balansı ilə yanaşı ayrı möhür sayğacı var.</summary>
+        public bool HasSeparateStamps { get; set; }
         public int? BronzePercent { get; set; }
         public string? Currency { get; set; }
         /// <summary>Möhür kartında hədiyyəyə qədər addım sayı.</summary>
@@ -61,6 +66,8 @@ namespace Loyalty.Business.Helpers
     {
         public const string KindCashback = "cashback";
         public const string KindUnitPayment = "unit_payment";
+        /// <summary>"Cashback + Möhür" kartının möhür sayğacı kassanın vahid cüzdanını güzgüləyir (PAUL «Coffee Stamp»).</summary>
+        public const string KindStampMirror = "stamp_mirror";
         public const string KindInfo = "info";
         public const string KindUnsupported = "unsupported";
         public const string KindGiftEarn = "gift_earn";
@@ -158,11 +165,38 @@ namespace Loyalty.Business.Helpers
                         continue;
                     }
 
-                    // 2) Cüzdandan say ilə ödəniş (məhsul başına vahid) — ambassador proqramı
+                    // 2) Cüzdandan say ilə ödəniş (məhsul başına vahid)
                     if (c.Payment != null && c.Payment.UnitsPerItem.HasValue)
                     {
                         var guestCategory = c.GuestCategoryIds.FirstOrDefault();
                         var masks = string.Join(", ", c.Payment.Masks.Select(m => m.ResolvedName ?? m.Value));
+
+                        // 2a) Hər müştəriyə açıq vahid cüzdanı + "Cashback + Möhür" kartı → möhür sayğacı həmin cüzdanı güzgüləyir
+                        // (PAUL: «Coffee Stamp» — kassa hər kofeyə +1 yazır, 11-cini cüzdandan ödəyir). Ambassador axını (qonaq kateqoriyalı) toxunulmur.
+                        if (guestCategory == null && publicTarget is { HasSeparateStamps: true } stampTarget)
+                        {
+                            var sp = new IikoImportProposalDto
+                            {
+                                Key = $"{KindStampMirror}:{c.Id}",
+                                Kind = KindStampMirror,
+                                Title = $"Möhür cüzdanı ({c.Payment.UnitsPerItem:0.##} vahid/hədiyyə{(masks.Length > 0 ? ", " + masks : "")}) — {label}",
+                                Explanation = $"«{stampTarget.Name}» kartının möhür sayğacı bu kassa cüzdanının balansını göstərir: kassa məhsula vahid yazır və hədiyyəni cüzdandan ödəyir; Walvero yalnız güzgüləyir. Pul balansı ayrıca (keşbek cüzdanı) gedir.",
+                            };
+                            AddProgramChange(sp, stampTarget, "PosStampWalletId", stampTarget.PosStampWalletId, walletId);
+                            AddProgramChange(sp, stampTarget, "PosStampExternalProgramId", stampTarget.PosStampExternalProgramId, ip.Id);
+                            var warnings = new List<string>();
+                            if (stampTarget.PosEarnSource == PosEarnSource.WalveroRules)
+                                warnings.Add("Proqram «Walvero hesablayır» rejimindədir — kassa cüzdanı güzgüsü möhürlərə yazılmır; «Kassa hesablayır» seçin.");
+                            var unitsPerGift = (int)Math.Round(c.Payment.UnitsPerItem.Value);
+                            if (stampTarget.TotalSteps is > 0 && stampTarget.TotalSteps != unitsPerGift)
+                                warnings.Add($"Kartda hədiyyəyə qədər {stampTarget.TotalSteps} möhür, kassada hədiyyə {unitsPerGift} vahiddir — şablonu və ya kampaniyanı uyğunlaşdırın.");
+                            if (warnings.Count > 0) sp.Warning = string.Join(" ", warnings);
+                            Finish(sp);
+                            proposals.Add(sp);
+                            continue;
+                        }
+
+                        // 2b) Ambassador proqramı
                         var p = new IikoImportProposalDto
                         {
                             Key = $"unit_payment:{c.Id}",
@@ -429,9 +463,13 @@ namespace Loyalty.Business.Helpers
             // Kassa cüzdanları ↔ Walvero proqramları
             foreach (var wallet in wallets)
             {
-                var linked = w.Programs.Where(p => string.Equals(p.PosWalletId, wallet.Id, StringComparison.OrdinalIgnoreCase)).ToList();
+                var linked = w.Programs
+                    .Where(p => string.Equals(p.PosWalletId, wallet.Id, StringComparison.OrdinalIgnoreCase)
+                                || string.Equals(p.PosStampWalletId, wallet.Id, StringComparison.OrdinalIgnoreCase))
+                    .Select(p => string.Equals(p.PosStampWalletId, wallet.Id, StringComparison.OrdinalIgnoreCase) ? $"{p.Name} (möhür)" : p.Name)
+                    .ToList();
                 items.Add(linked.Count > 0
-                    ? new IikoSyncItemDto("ok", "wallet", $"Cüzdan «{wallet.Name}» → {string.Join(", ", linked.Select(l => l.Name))}", null)
+                    ? new IikoSyncItemDto("ok", "wallet", $"Cüzdan «{wallet.Name}» → {string.Join(", ", linked)}", null)
                     : new IikoSyncItemDto(wallet.HasPayment || wallet.UsedBy.Count > 0 ? "warn" : "info", "wallet",
                         $"Cüzdan «{wallet.Name}» Walvero proqramına bağlanmayıb", "Bağlantılar səhifəsində proqrama cüzdan seçin və ya idxal edin."));
             }
@@ -439,6 +477,13 @@ namespace Loyalty.Business.Helpers
             {
                 if (!wallets.Any(x => string.Equals(x.Id, p.PosWalletId, StringComparison.OrdinalIgnoreCase)) && catalog.Programs.Count > 0)
                     items.Add(new IikoSyncItemDto("error", "program", $"«{p.Name}» proqramının cüzdanı kassada tapılmadı", "Cüzdan silinib və ya dəyişib — yenidən seçin."));
+            }
+            foreach (var p in w.Programs.Where(p => !string.IsNullOrWhiteSpace(p.PosStampWalletId)))
+            {
+                if (!wallets.Any(x => string.Equals(x.Id, p.PosStampWalletId, StringComparison.OrdinalIgnoreCase)) && catalog.Programs.Count > 0)
+                    items.Add(new IikoSyncItemDto("error", "program", $"«{p.Name}» proqramının möhür cüzdanı kassada tapılmadı", "Cüzdan silinib və ya dəyişib — yenidən seçin."));
+                else if (!p.HasSeparateStamps)
+                    items.Add(new IikoSyncItemDto("warn", "program", $"«{p.Name}»: möhür cüzdanı seçilib, amma kart «Cashback + Möhür» deyil", "Güzgü möhürlərə yazılmır — şablonda «Cashback + Möhür» açın və ya möhür cüzdanını silin."));
             }
 
             // Kassa hədiyyələri ("N al → 1 pulsuz") ↔ Walvero hədiyyələri
@@ -482,6 +527,10 @@ namespace Loyalty.Business.Helpers
                 if (p.TemplateType == CardTemplateType.ProgressBased && p.PosEarnSource != PosEarnSource.WalveroRules)
                     items.Add(new IikoSyncItemDto("warn", "program", $"«{p.Name}»: möhür kartı, kassa cüzdanı güzgüsü açıqdır",
                         "Kassa balansı möhürləri əvəz edə bilər — «Walvero hesablayır» seçin."));
+                // "Cashback + Möhür" + kassa hesablayır, amma möhür cüzdanı yoxdur → möhürlər heç vaxt hərəkət etməyəcək
+                if (p.HasSeparateStamps && p.PosEarnSource == PosEarnSource.PosMirror && string.IsNullOrWhiteSpace(p.PosStampWalletId))
+                    items.Add(new IikoSyncItemDto("warn", "program", $"«{p.Name}»: kassa hesablayır, amma möhür cüzdanı seçilməyib",
+                        "Möhürlər hərəkət etməyəcək — kassanın möhür (vahid) cüzdanını idxal edin və ya «Walvero hesablayır» seçin."));
             }
 
             // Ambassador

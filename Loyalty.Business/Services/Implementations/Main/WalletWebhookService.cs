@@ -749,8 +749,14 @@ namespace Loyalty.Business.Services.Implementations.Main
             var totalSteps = template?.TotalSteps ?? 10;
 
             // Kartın proqramına başqa iiko cüzdanı bağlıdır (məs. ambassador-un 5% keşbeki Cashback cüzdanına gəlir) —
-            // bu tranzaksiya kartın balansını (məhsul sayı) əvəz etməməlidir → yalnız marker
-            var otherWallet = program != null && !IikoWalletSelection.MirrorAppliesToCard(program.PosWalletId, request.WalletId);
+            // bu tranzaksiya kartın balansını (məhsul sayı) əvəz etməməlidir → yalnız marker.
+            // "Cashback + Möhür" kartında ikinci cüzdan (PosStampWalletId) möhür sayğacına yazılır (PAUL: «Coffee Stamp»).
+            var role = program == null
+                ? IikoWalletSelection.MirrorRole.Balance
+                : IikoWalletSelection.RoleFor(program.PosWalletId, program.PosStampWalletId, request.WalletId);
+            var stampWallet = role == IikoWalletSelection.MirrorRole.Stamps && template?.HasSeparateStamps == true;
+            var otherWallet = role == IikoWalletSelection.MirrorRole.None
+                              || (role == IikoWalletSelection.MirrorRole.Stamps && !stampWallet);
 
             // WalveroRules proqramı: qazancı Walvero hesablayır — iiko cüzdan güzgüsü balansa toxunmur (yalnız marker)
             if (program != null && (otherWallet || !PosEarnRouting.MirrorWritesBalance(program.PosEarnSource)))
@@ -780,6 +786,11 @@ namespace Loyalty.Business.Services.Implementations.Main
                     Message = otherWallet ? "Wallet not linked to card's program — not mirrored" : "Program uses Walvero rules — iiko balance not mirrored"
                 };
             }
+
+            // Möhür cüzdanı: kassa möhürü vahidlə sayır (+1 kofe; hədiyyə 10 vahid çıxır) — mütləq balans kartın
+            // möhür sayğacına (dövr + addım) yazılır, pul balansına (CurrentPoints) toxunulmur.
+            if (stampWallet && program != null)
+                return await MirrorStampWalletAsync(card, program, template!, request, idempotencyKey, delta, context, ct);
 
             // iiko-nun authoritative `balance` field-i istifadə olunur (absolute state, drift yox).
             // `sum` (delta) yalnız Transaction log-da, LifetimePoints earn tracking və UI mesajı üçün saxlanır.
@@ -900,6 +911,80 @@ namespace Loyalty.Business.Services.Implementations.Main
                     CardTemplateType.TierBased => $"Cashback earned: {delta}, Balance: {card.CurrentPoints}, Tier: {ResolveTier(card.LifetimePoints, template!).tierName}",
                     _ => $"Points: {card.CurrentPoints}"
                 }
+            };
+        }
+
+        /// <summary>
+        /// "Cashback + Möhür" kartı, möhür cüzdanının güzgüsü (PosStampWalletId): iiko-nun mütləq `balance`-i = kartdakı möhür cəmi
+        /// (tamamlanmış dövrlər × addım + cari addım). Pul balansı, LifetimePoints və xoş gəldin bonusu dəyişmir —
+        /// onlar pul cüzdanının güzgüsü / OrderClosed ilə gedir. Walvero möhür cüzdanına push etmir, buna görə echo yoxdur;
+        /// dəyişməyən balans yalnız marker kimi yazılır (idempotency).
+        /// </summary>
+        private async Task<IikoTransactionResponse> MirrorStampWalletAsync(
+            LoyaltyCard card, LoyaltyProgram program, CardTemplate template, IikoTransactionRequest request,
+            string idempotencyKey, decimal delta, WalletWebhookResolvedContext context, CancellationToken ct)
+        {
+            int totalSteps = Math.Max(1, template.TotalSteps);
+            int absStamps = (int)Math.Max(0m, Math.Floor(request.Balance));
+            int before = StampMath.Total(card, totalSteps);
+
+            if (absStamps == before)
+            {
+                _uow.Repository<Transaction>().Add(new Transaction
+                {
+                    LoyaltyCardId = card.Id,
+                    Type = TransactionType.Adjusted,
+                    Status = RedeemStatus.Applied,
+                    Points = 0,
+                    Unit = TransactionUnit.Stamps,
+                    BalanceAfter = before,
+                    OrderId = idempotencyKey,
+                    ReferenceNumber = request.TransactionId,
+                    Description = $"iiko {request.TransactionType} möhür {request.Sum:0.##} (balans dəyişmədi)",
+                    BranchId = context.BranchId,
+                    RegDate = DateTime.UtcNow,
+                    IsActive = true,
+                    LocalOccurredAt = DateTimeOffset.UtcNow,
+                    TimeZoneIdUsed = "UTC"
+                });
+                await _uow.CommitAsync(ct);
+                return new IikoTransactionResponse { Success = true, Message = $"Stamp balance unchanged ({before})" };
+            }
+
+            card.CompletedCycles = absStamps / totalSteps;
+            card.CurrentSteps = absStamps % totalSteps;
+            _loyaltyCardRepo.Update(card);
+
+            int change = absStamps - before;
+            _uow.Repository<Transaction>().Add(new Transaction
+            {
+                LoyaltyCardId = card.Id,
+                Type = change > 0 ? TransactionType.Earned : TransactionType.Redeemed,
+                Status = RedeemStatus.Applied,
+                Points = change,
+                Unit = TransactionUnit.Stamps,
+                Amount = null,
+                BalanceAfter = absStamps,
+                OrderId = idempotencyKey,
+                ReferenceNumber = request.TransactionId,
+                Description = $"iiko {request.TransactionType} möhür",
+                BranchId = context.BranchId,
+                RegDate = DateTime.UtcNow,
+                IsActive = true,
+                LocalOccurredAt = DateTimeOffset.UtcNow,
+                TimeZoneIdUsed = "UTC"
+            });
+            await _uow.CommitAsync(ct);
+
+            _logger.LogInformation(
+                "iiko stamp wallet mirror: CardId={CardId} WalletId={WalletId} Balance={Balance} Steps={Steps} Cycles={Cycles} (delta {Delta})",
+                card.Id, request.WalletId, request.Balance, card.CurrentSteps, card.CompletedCycles, delta);
+
+            EnqueueWalletPush(card.Id, program, change);
+            return new IikoTransactionResponse
+            {
+                Success = true,
+                Message = $"Stamps: {card.CurrentSteps}, FreeCoffees: {card.CompletedCycles}"
             };
         }
 

@@ -216,6 +216,131 @@ public class IikoImportPlannerTests
         items.Should().Contain(i => i.Area == "nomenclature" && i.Level == "warn");
     }
 
+    // ───────────── PAUL: "Cashback + Möhür" kartı, kassada iki cüzdan (Cashback + Coffee Stamp) ─────────────
+    private const string PaulCashbackWallet = "e57e0000-26fe-9611-5eeb-08df4fc8e996";
+    private const string PaulStampWallet = "e57e0000-26fe-9611-c1be-08df4fc8ffd0";
+    private const string PaulCashbackProgramId = "e57e0000-26fe-9611-47b4-08df4fc8e995";
+    private const string PaulStampProgramId = "e57e0000-26fe-9611-07ea-08df4fc8ffd0";
+
+    private static List<IikoCatalogProgramDto> PaulCatalog() => new()
+    {
+        new()
+        {
+            Id = PaulCashbackProgramId, Name = "PAUL Cashback", IsActive = true, WalletId = PaulCashbackWallet,
+            Campaigns = new()
+            {
+                new() { Id = "c-welcome", Name = "Welcome Bonus 10%", IsActive = true, Kind = IikoRuleParser.KindCashbackPercent, KindLabel = "Keşbek", Percent = 10, AllProducts = true, WalletIds = new() { PaulCashbackWallet } }
+            }
+        },
+        new()
+        {
+            Id = PaulStampProgramId, Name = "PAUL Coffee Stamp", IsActive = true, WalletId = PaulStampWallet,
+            Campaigns = new()
+            {
+                // Free 11th coffee: 10 vahid/hədiyyə, qonaq kateqoriyası şərti yoxdur — hər müştəri
+                new() { Id = "c-free11", Name = "Free 11th coffee", IsActive = true, Kind = IikoRuleParser.KindPayment, KindLabel = "Say ilə ödəniş",
+                        WalletIds = new() { PaulStampWallet }, Payment = new IikoPaymentSpec(PaulStampWallet, 10, 1, null, new()) }
+            }
+        }
+    };
+
+    private static WalveroPosState PaulToday(PosEarnSource source = PosEarnSource.Legacy) => new()
+    {
+        TenantId = 61,
+        IntegrationProgramId = 61,
+        Programs = new()
+        {
+            new WalveroProgramState { Id = 61, Name = "Paul Keşbek", Audience = ProgramAudience.Public, TemplateType = CardTemplateType.PointsBased,
+                HasSeparateStamps = true, TotalSteps = 10, PosEarnSource = source, BronzePercent = 3, Currency = "AZN" }
+        }
+    };
+
+    [Fact]
+    public void Paul_HybridCard_UnitPaymentBecomesStampMirror_NotAmbassador()
+    {
+        var proposals = IikoImportPlanner.Plan(PaulCatalog(), PaulToday());
+
+        proposals.Should().NotContain(p => p.Kind == IikoImportPlanner.KindUnitPayment);
+        var stamp = proposals.Single(p => p.Kind == IikoImportPlanner.KindStampMirror);
+        stamp.Applicable.Should().BeTrue();
+        stamp.Warning.Should().BeNull();
+        stamp.SelectedByDefault.Should().BeTrue();
+        stamp.Changes.Should().BeEquivalentTo(new[]
+        {
+            new IikoImportChangeDto(IikoImportPlanner.TargetProgram, 61, "Paul Keşbek", "PosStampWalletId", null, PaulStampWallet),
+            new IikoImportChangeDto(IikoImportPlanner.TargetProgram, 61, "Paul Keşbek", "PosStampExternalProgramId", null, PaulStampProgramId),
+        });
+        // Keşbek təklifi həmişəki kimi iki variantla qalır
+        proposals.Where(p => p.Kind == IikoImportPlanner.KindCashback).Should().HaveCount(2);
+    }
+
+    [Fact]
+    public void Paul_StampMirror_AlreadyApplied_IsIdempotent()
+    {
+        var state = PaulToday(PosEarnSource.PosMirror);
+        state.Programs[0].PosStampWalletId = PaulStampWallet;
+        state.Programs[0].PosStampExternalProgramId = PaulStampProgramId;
+        var stamp = IikoImportPlanner.Plan(PaulCatalog(), state).Single(p => p.Kind == IikoImportPlanner.KindStampMirror);
+        stamp.AlreadyApplied.Should().BeTrue();
+        stamp.Applicable.Should().BeFalse();
+    }
+
+    [Fact]
+    public void Paul_StampMirror_WarnsOnWalveroRulesAndStepMismatch()
+    {
+        var state = PaulToday(PosEarnSource.WalveroRules);
+        state.Programs[0].TotalSteps = 8;
+        var stamp = IikoImportPlanner.Plan(PaulCatalog(), state).Single(p => p.Kind == IikoImportPlanner.KindStampMirror);
+        stamp.Applicable.Should().BeTrue();
+        stamp.SelectedByDefault.Should().BeFalse();
+        stamp.Warning.Should().Contain("Walvero hesablayır").And.Contain("8 möhür").And.Contain("10 vahid");
+    }
+
+    [Fact]
+    public void NonHybridCard_UnitPaymentWithoutCategory_StaysAmbassadorFlow()
+    {
+        var state = PaulToday();
+        state.Programs[0].HasSeparateStamps = false;
+        var proposals = IikoImportPlanner.Plan(PaulCatalog(), state);
+        proposals.Should().NotContain(p => p.Kind == IikoImportPlanner.KindStampMirror);
+        proposals.Should().ContainSingle(p => p.Kind == IikoImportPlanner.KindUnitPayment);
+    }
+
+    [Fact]
+    public void Status_Paul_StampWalletLinked_OkAndNoWarning()
+    {
+        var state = PaulToday(PosEarnSource.PosMirror);
+        state.Programs[0].PosWalletId = PaulCashbackWallet;
+        state.Programs[0].PosStampWalletId = PaulStampWallet;
+        var catalog = new IikoCatalogDto { Programs = PaulCatalog(), Wallets = IikoCatalogMerge.Wallets(PaulCatalog()) };
+        var items = IikoImportPlanner.Status(catalog, state);
+
+        items.Should().Contain(i => i.Level == "ok" && i.Area == "wallet" && i.Text.Contains("PAUL Coffee Stamp") && i.Text.Contains("(möhür)"));
+        items.Should().NotContain(i => i.Area == "wallet" && i.Text.Contains("bağlanmayıb"));
+        items.Should().NotContain(i => i.Area == "program" && i.Level != "ok");
+    }
+
+    [Fact]
+    public void Status_Paul_PosMirrorWithoutStampWallet_Warns()
+    {
+        var state = PaulToday(PosEarnSource.PosMirror);
+        state.Programs[0].PosWalletId = PaulCashbackWallet;
+        var catalog = new IikoCatalogDto { Programs = PaulCatalog(), Wallets = IikoCatalogMerge.Wallets(PaulCatalog()) };
+        IikoImportPlanner.Status(catalog, state)
+            .Should().Contain(i => i.Level == "warn" && i.Area == "program" && i.Text.Contains("möhür cüzdanı seçilməyib"));
+    }
+
+    [Fact]
+    public void Status_StampWalletMissingInCatalog_IsError()
+    {
+        var state = PaulToday(PosEarnSource.PosMirror);
+        state.Programs[0].PosWalletId = PaulCashbackWallet;
+        state.Programs[0].PosStampWalletId = "99999999-9999-9999-9999-999999999999";
+        var catalog = new IikoCatalogDto { Programs = PaulCatalog(), Wallets = IikoCatalogMerge.Wallets(PaulCatalog()) };
+        IikoImportPlanner.Status(catalog, state)
+            .Should().Contain(i => i.Level == "error" && i.Text.Contains("möhür cüzdanı kassada tapılmadı"));
+    }
+
     [Fact]
     public void Status_ProgramWalletMissingInCatalog_IsError()
     {
