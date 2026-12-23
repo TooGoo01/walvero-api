@@ -515,9 +515,10 @@ public sealed class AppleWalletService : IAppleWalletService
         }
         var snapshot = CardTemplateSnapshotFactory.From(program, program.CardTemplate, branding, ToAbs);
 
-        // Unique value forces iOS to detect a field change → render changeMessage on lock screen.
-        var stamp = DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm");
-        var notifValue = $"[{stamp}] {title}\n{body}";
+        // iOS shows changeMessage ("%@" = new value) only when the field value actually changed.
+        // Uniqueness comes from an invisible zero-width suffix, so the user sees just title + body
+        // (no "[yyyy-MM-dd HH:mm]" prefix) both in the notification and on the back of the pass.
+        var notifValue = $"{title}\n{body}{InvisibleStamp()}";
         var notifField = new PassField("notification", notifValue, "Bildiriş", "%@");
 
         var customerFullName = $"{card.Customer?.FirstName} {card.Customer?.LastName}".Trim();
@@ -560,6 +561,19 @@ public sealed class AppleWalletService : IAppleWalletService
         return await GeneratePassUrlByCardIdAsync(loyaltyCardId, creds, tpl,
             $"{card.Customer?.FirstName} {card.Customer?.LastName}".Trim(),
             card.BarcodeValue ?? card.Id.ToString(), ct, lotteryTickets, lotteryWinPrize, lotteryDrawDate);
+    }
+
+    /// <summary>
+    /// Unix seconds encoded as zero-width characters (U+200B = 0, U+200C = 1). Renders as nothing in
+    /// Wallet, but makes the field value distinct per send so iOS always fires the changeMessage.
+    /// </summary>
+    private static string InvisibleStamp()
+    {
+        var seconds = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var sb = new System.Text.StringBuilder(40);
+        for (int bit = 39; bit >= 0; bit--)
+            sb.Append(((seconds >> bit) & 1) == 1 ? '\u200C' : '\u200B');
+        return sb.ToString();
     }
 
     private static async Task<string> CreatePkpassSafelyAsync(string workingDir, string finalPath, CancellationToken ct)
